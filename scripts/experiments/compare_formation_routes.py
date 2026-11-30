@@ -17,38 +17,65 @@ def main():
     p.add_argument('--max-time',type=float,default=500.)
     p.add_argument('--obstacle-count',type=int,default=50)
     p.add_argument('--map-seed',type=int,default=1)
-    p.add_argument('--scene',choices=['random_pillars','history_deadend'],default='random_pillars')
-    p.add_argument('--history-decision',action='store_true',help='use the history visibility graph to select RRT candidate branches')
-    p.add_argument('--history-joint-path',action='store_true',help='reuse certified joint paths for boundary-based branch selection')
-    p.add_argument('--history-current-motion-only',action='store_true',help='with joint history, use only current-round motion while retaining the map and SFC history')
-    p.add_argument('--history-link-epsilon',type=float,default=.4,help='maximum certified short-link cost (default: 0.4 m)')
-    p.add_argument('--history-local-depth',type=int,choices=[1,2],default=0,help='use local backup history selection with one or two layers')
-    p.add_argument('--history-kernel',action='store_true',help='learn local tree-level residuals with a compact kernel')
-    p.add_argument('--history-kernel-one-step',action='store_true',help='train kernel on one-step targets instead of recursive targets')
-    p.add_argument('--history-persistent',action='store_true',help='use persistent history to select RRT candidate branches')
-    p.add_argument('--history-local-rho',type=float,default=.4,help='local backup threshold (default: 0.4 m)')
+    p.add_argument('--scene',choices=['random_pillars','history_deadend','history_deadend_compact'],default='random_pillars')
+    p.add_argument('--mlp-fourier',action='store_true',help='use fixed Fourier features over member RMS input (implies --mlp-member-rms)')
+    p.add_argument('--mlp-fourier-length',type=float,default=.4,help='Fourier kernel length in meters (default: 0.4)')
+    p.add_argument('--mlp-member-rms',action='store_true',help='use member RMS geometry for MLP input features')
+    p.add_argument('--mlp-function-reg',action='store_true',help='regularize MLP predictions at historical anchor sources')
+    p.add_argument('--history-union-mlp',action='store_true',help='frozen-round union Bellman update with a small MLP')
+    p.add_argument('--history-union-kernel-frozen',action='store_true',help='frozen-round union update with the local kernel')
+    p.add_argument('--history-multi-raw',action='store_true',help='same multi-successor tree with J+H selection')
     p.add_argument('--output',type=Path,default=Path('results/three_routes/matched_rates'))
     p.add_argument('--progress',action='store_true')
     a=p.parse_args()
-    if (a.history_decision or a.history_joint_path or a.history_local_depth or a.history_persistent or a.history_kernel) and (a.route!='rrt_affine' or a.rrt_backend!='mppi'):
+    if (a.mlp_member_rms or a.mlp_function_reg or a.mlp_fourier) and not a.history_union_mlp:
+        p.error('MLP options require --history-union-mlp')
+    if not 0 < a.mlp_fourier_length < float('inf'):
+        p.error('--mlp-fourier-length must be finite and positive')
+    a.mlp_member_rms = a.mlp_member_rms or a.mlp_fourier
+    if (a.history_multi_raw or a.history_union_mlp or a.history_union_kernel_frozen) and (a.route!='rrt_affine' or a.rrt_backend!='mppi'):
         p.error('history modes require --route rrt_affine --rrt-backend mppi')
-    if sum(bool(x) for x in (a.history_decision,a.history_joint_path,a.history_local_depth,a.history_persistent,a.history_kernel)) > 1:
+    if sum(bool(x) for x in (a.history_multi_raw, a.history_union_mlp, a.history_union_kernel_frozen)) > 1:
         p.error('history modes are mutually exclusive')
-    if a.history_kernel_one_step and not a.history_kernel:
-        p.error('--history-kernel-one-step requires --history-kernel')
-    if a.history_current_motion_only and not a.history_joint_path:
-        p.error('--history-current-motion-only requires --history-joint-path')
-    if a.history_link_epsilon <= 0:
-        p.error('--history-link-epsilon must be positive')
-    if a.history_local_rho <= 0:
-        p.error('--history-local-rho must be positive')
+    compact = a.scene == 'history_deadend_compact'
+    formation, spacing = ('square4', 1.0) if compact else ('triangle6', 3.5)
+    start_center, goal_center = ([2.5, 7.], [17.5, 7.]) if compact else ([5., 20.], [45., 20.])
     out=a.output/a.route/f'seed_{a.seed}'
     out.mkdir(parents=True,exist_ok=True)
     from formation.paper_formation.sfc import SFC_GEOMETRY_VERSION
+    history_union_approx_config = None
+    if a.history_union_mlp or a.history_union_kernel_frozen:
+        history_union_approx_config = {
+            'update_order': 'freeze and select using old model; update for next round',
+            'learning_rate': 0.05 if a.history_union_mlp else None,
+            'input_scale': ('member_rms_1m' if a.mlp_member_rms else [40., 40., 1., 1., 1., 1.]) if a.history_union_mlp else None,
+            'function_reg': {
+                'anchor_capacity': 128, 'anchor_radius_m': 0.4, 'step_size': 0.01,
+                'reservoir_seed': 2718, 'loss': 'mean half squared drift from frozen predictions',
+            } if a.mlp_function_reg else None,
+            'fourier': {
+                'frequency_count': 32, 'input_dimension': 6, 'output_dimension': 64,
+                'length_m': a.mlp_fourier_length, 'seed': 314159,
+                'basis': 'normal std=1/length; cos/sin divided by sqrt(32), no 2pi',
+            } if a.mlp_fourier else None,
+            'hidden_init': 'normal std=1/sqrt(fan_in)' if a.history_union_mlp else None,
+            'output_init': 'zero' if a.history_union_mlp else None,
+            'hidden_units': 16 if a.history_union_mlp else None,
+            'rng_seed': 1729 if a.history_union_mlp else None,
+            'alpha': 0.5 if a.history_union_kernel_frozen else None,
+            'rho': 0.4 if a.history_union_kernel_frozen else None,
+        }
+    history_multi_config = None
+    if a.history_multi_raw or a.history_union_mlp or a.history_union_kernel_frozen:
+        history_multi_config = {
+            'ordinary_attempts': 202, 'batch_count': 12, 'actions_per_batch': 4,
+            'total_attempts': 250,
+            'action_distribution': 'existing sampler recentered at fixed source',
+        }
     protocol={'route':a.route,'backend':a.rrt_backend if a.route=='rrt_affine' else 'mppi','frontend':'rrt' if a.route=='rrt_affine' else 'paper','dynamics':a.dynamics,'seed':a.seed,'map_seed':a.map_seed,
               'scene':a.scene,'obstacle_count':a.obstacle_count if a.scene=='random_pillars' else 3,'pillar_width':.3 if a.scene=='random_pillars' else None,
-              'history_decision':a.history_decision,'history_joint_path':a.history_joint_path,'history_current_motion_only':a.history_current_motion_only,'history_link_epsilon':a.history_link_epsilon,'history_local_depth':a.history_local_depth,'history_local_rho':a.history_local_rho,'history_persistent':a.history_persistent,'history_kernel':a.history_kernel,'history_kernel_one_step':a.history_kernel_one_step,'history_kernel_config':{'type':'squared triangular compact kernel', 'bandwidth_member_rms_m':0.4, 'zero_prior_weight':1.0, 'compatibility':'each member shares a cumulative convex SFC', 'label_context':'frozen model at sample tree; old labels are not recomputed', 'target':'one_step' if a.history_kernel_one_step else 'recursive'} if a.history_kernel else None,'per_robot_perception_radius_m':3.,
-              'formation':'triangle6','spacing':3.5,'start_center':[5.,20.],'goal_center':[45.,20.],
+              'mlp_fourier':a.mlp_fourier,'mlp_fourier_length':a.mlp_fourier_length if a.mlp_fourier else None,'mlp_member_rms':a.mlp_member_rms,'mlp_function_reg':a.mlp_function_reg,'history_union_mlp':a.history_union_mlp,'history_union_kernel_frozen':a.history_union_kernel_frozen,'history_union_approx_config':history_union_approx_config,'history_multi_raw':a.history_multi_raw,'history_multi_config':history_multi_config,'per_robot_perception_radius_m':3.,
+              'formation':formation,'spacing':spacing,'start_center':start_center,'goal_center':goal_center,
               'execution_dt':.02,'perception_period':.2,'frontend_period':1.,'backend_period':1.,
               'sfc_geometry_version':SFC_GEOMETRY_VERSION,
               'max_time':a.max_time,'stagnation_timeout':32.,'v_max':1.5 if a.dynamics=='uav' else .65,'a_max':1.,'omega_max':None if a.dynamics=='uav' else 1.5,
@@ -67,19 +94,18 @@ def main():
         from formation.paper_formation.outputs import write_outputs
         mode='affine' if a.route=='rrt_affine' else a.route.removeprefix('paper_')
         result=simulate(a.scene,mode,a.seed,obstacle_count=a.obstacle_count,map_seed=a.map_seed,
-                        formation='triangle6',formation_spacing=3.5,pillar_width=.3,
-                        start_center=[5.,20.],goal_center=[45.,20.],progress=a.progress,
+                        formation=formation,formation_spacing=spacing,pillar_width=.3,
+                        start_center=start_center,goal_center=goal_center,progress=a.progress,
                         frontend='rrt' if a.route=='rrt_affine' else 'paper',rrt_iterations=250,
                         dynamics=a.dynamics,replan_period=1.,backend_period=1.,execution_dt=.02,
-                        max_time=a.max_time,stagnation_timeout=32.,history_decision=a.history_decision,
-                        history_joint_path=a.history_joint_path,history_link_epsilon=a.history_link_epsilon,
-                        history_current_motion_only=a.history_current_motion_only,
-                        history_local_depth=a.history_local_depth,history_local_rho=a.history_local_rho,
-                        history_persistent=a.history_persistent,history_kernel=a.history_kernel,
-                        history_kernel_one_step=a.history_kernel_one_step)
+                        max_time=a.max_time,stagnation_timeout=32.,
+                        history_multi_raw=a.history_multi_raw,
+                        history_union_mlp=a.history_union_mlp,history_union_kernel_frozen=a.history_union_kernel_frozen,
+                        mlp_member_rms=a.mlp_member_rms,mlp_function_reg=a.mlp_function_reg,
+                        mlp_fourier=a.mlp_fourier,mlp_fourier_length=a.mlp_fourier_length)
         output_args=argparse.Namespace(scene=a.scene,mode=mode,seed=a.seed,
             map_seed=a.map_seed,obstacle_count=a.obstacle_count,output=str(out),exact_output=True,
-            start_center=[5.,20.],goal_center=[45.,20.],sequences=CONFIG.sequences,
+            start_center=start_center,goal_center=goal_center,sequences=CONFIG.sequences,
             steps=CONFIG.steps,candidates=CONFIG.candidates,samples=CONFIG.samples,horizon=CONFIG.horizon,
             wall_seconds=result.elapsed_seconds)
         write_outputs(output_args,result)
@@ -96,7 +122,7 @@ def main():
     else:
         from formation.local_affine.simulation import simulate
         from formation.local_affine.outputs import save
-        result=simulate(scene=a.scene,mode='affine',formation='triangle6',spacing=3.5,
+        result=simulate(scene=a.scene,mode='affine',formation=formation,spacing=spacing,
                         obstacle_count=a.obstacle_count,map_seed=a.map_seed,seed=a.seed,
                         dynamics=a.dynamics,dt=.02,perception_period=.2,replan_period=1.,max_time=a.max_time,progress=a.progress)
         save(result,str(out),a.scene,'affine',a.seed,a.map_seed,a.obstacle_count,250,.02,exact_output=True)

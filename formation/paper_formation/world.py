@@ -21,6 +21,8 @@ class World:
             raise ValueError('Pillar width must be positive')
         if self.name in ('random_circles', 'random_pillars', 'history_deadend'):
             self.size = (500, 400)
+        elif self.name == 'history_deadend_compact':
+            self.size = (200, 140)
         self.truth = np.zeros(self.size, dtype=bool)
         self.truth[:2, :] = self.truth[-2:, :] = True
         self.truth[:, :2] = self.truth[:, -2:] = True
@@ -56,14 +58,20 @@ class World:
                     # A blocked cell covers every grid square intersecting the box.
                     self.truth |= ((x[:,None] + self.res/2 >= xmin) & (x[:,None] - self.res/2 <= xmax) &
                                    (y[None,:] + self.res/2 >= ymin) & (y[None,:] - self.res/2 <= ymax))
-        elif self.name == 'history_deadend':
-            # A forward-facing cul-de-sac, with open routes around both sides.
+        elif self.name in ('history_deadend', 'history_deadend_compact'):
             # Obstacles are physical rectangles as well as conservative grid cells.
-            self.start = np.array([5.0, 20.0])
-            self.goal = np.array([45.0, 20.0])
-            self.rectangles = np.array([[14., 14., 31., 14.5],
-                                        [14., 25.5, 31., 26.],
-                                        [30.5, 14., 31., 26.]])
+            if self.name == 'history_deadend_compact':
+                self.start = np.array([2.5, 7.0])
+                self.goal = np.array([17.5, 7.0])
+                self.rectangles = np.array([[5.5, 4.5, 12.5, 4.8],
+                                            [5.5, 9.2, 12.5, 9.5],
+                                            [12.2, 4.5, 12.5, 9.5]])
+            else:
+                self.start = np.array([5.0, 20.0])
+                self.goal = np.array([45.0, 20.0])
+                self.rectangles = np.array([[14., 14., 31., 14.5],
+                                            [14., 25.5, 31., 26.],
+                                            [30.5, 14., 31., 26.]])
             x = (np.arange(self.size[0]) + 0.5) * self.res
             y = (np.arange(self.size[1]) + 0.5) * self.res
             for xmin, ymin, xmax, ymax in self.rectangles:

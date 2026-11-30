@@ -30,3 +30,5 @@ RRT 路线用 `scripts/diagnostics/audit_local_affine.py <结果目录>` 独立�
 六组完成后运行 `scripts/diagnostics/summarize_formation_routes.py results/three_routes/matched_rates` 汇总，
 再运行 `scripts/visualization/render_three_routes.py` 生成同一模拟时钟下的并排视频及轨迹图。
 两次重复不足以推断普遍成功率；超时和 SFC 构建失败均保留在结果中。
+
+四车紧凑 U 形场景采用 RRT* 前端与 MPPI 后端。局部核、Fourier MLP 及同预算对照的运行参数和到达记录见[局部仿射 RRT* 剩余代价学习](../../method/基于历史局部搜索备份的仿射编队候选路径评价.md)。

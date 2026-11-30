@@ -158,7 +158,8 @@ def simulate(scene='random_pillars', mode='affine', formation='triangle6', spaci
     geom=FormationGeometry(formation,spacing);ref=geom.centered_reference;E=matrix(ref);n=len(ref)
     world=World(scene,size=(500,400) if scene=='open' else (120,80),
                 obstacle_count=obstacle_count,map_seed=map_seed,pillar_width=.3)
-    world.start=np.array([5.,20.]);world.goal=np.array([45.,20.])
+    if scene != 'history_deadend_compact':
+        world.start=np.array([5.,20.]);world.goal=np.array([45.,20.])
     q=np.r_[world.start,np.eye(2).ravel()];goal=np.r_[world.goal,np.eye(2).ravel()]
     qv=np.zeros(6);qa=np.zeros(6);yaw=np.zeros(n)
     states=[np.column_stack((robot_positions(q,ref),yaw))];qs=[q.copy()]

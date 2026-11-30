@@ -4,7 +4,7 @@ import numpy as np
 from .geometry import certify_edge, robot_positions, shape_valid
 from .rrt import plan
 from formation.paper_formation.config import RADIUS, DT
-from formation.paper_formation.formation import fit_q
+from formation.paper_formation.formation import fit_q, valid_shape
 
 
 def actual_join_safe(actual, target, regions):
@@ -20,85 +20,164 @@ def actual_join_safe(actual, target, regions):
     return True
 
 
+def select_measured_root(states, assignment, geometry, mode, previous_shape, regions):
+    """Return the closest certified root among measured and fallback fits."""
+    from scipy.optimize import minimize
+
+    actual = np.asarray(states)[:, :2]
+    ref = geometry.centered_reference
+    assigned = ref[assignment]
+    fit_leader = fit_q(states, assignment, geometry)
+    fit_a = fit_leader[2:].reshape(2, 2)
+    fitted = fit_leader.copy()
+    fitted[:2] -= fit_a @ ref[geometry.leader_slot]
+
+    def make_root(a):
+        return np.r_[(actual - assigned @ a.T).mean(axis=0), a.ravel()]
+
+    def valid(q):
+        return (shape_valid(q, mode) and valid_shape(q, geometry) and
+                actual_join_safe(actual, robot_positions(q, ref)[assignment], regions))
+
+    def error(q):
+        return float(np.mean(np.sum((robot_positions(q, ref)[assignment] - actual)**2, axis=1)))
+
+    if valid(fitted):
+        return fitted, fit_leader, 'fitted'
+
+    candidates = []
+    def add(source, q):
+        if np.all(np.isfinite(q)) and valid(q):
+            candidates.append((error(q), source, q.copy()))
+
+    # Singular-value projection preserves measured principal axes and centroid.
+    # Correct reflection by flipping the smallest singular direction.
+    u, singular, vt = np.linalg.svd(fit_a)
+    if np.linalg.det(u @ vt) < 0:
+        u[:, -1] *= -1
+    projected = (u * np.clip(singular, .42001, 1.34999)) @ vt
+    if mode == 'uniform':
+        projected = np.eye(2) * np.clip(np.trace(fit_a)/2, .42001, 1.34999)
+    projected_root = make_root(projected)
+    projected_source = 'measured_svd' if mode != 'uniform' else 'measured_uniform'
+    covariance = assigned.T @ assigned
+    isotropic = np.allclose(covariance, np.eye(2) * np.trace(covariance) / 2,
+                            rtol=1e-10, atol=1e-12)
+    # With isotropic reference covariance, the singular-value projection is
+    # the least-squares optimum; a safe valid projection needs no solver.
+    if (mode == 'uniform' or isotropic) and valid(projected_root):
+        return projected_root, fit_leader, projected_source
+    add(projected_source, projected_root)
+
+    old = np.asarray(previous_shape)
+    old_centroid = make_root(old)
+    old_anchored = np.r_[actual[0] - old @ assigned[0], old.ravel()]
+    add('previous_reference', old_anchored)
+    add('previous_reference_centroid', old_centroid)
+
+    # Choose, per member, a current convex SFC containing its actual position.
+    # The selected region is the one closest to the projected measured target.
+    # A numerical solution is always checked again against the exact predicates.
+    targets = robot_positions(projected_root, ref)[assignment]
+    chosen = []
+    for start, target in zip(actual, targets):
+        eligible = [(np.asarray(h), np.asarray(b)) for h, b in regions
+                    if np.all(np.asarray(h) @ start <= np.asarray(b) + 1e-9)]
+        if not eligible:
+            chosen = []
+            break
+        chosen.append(min(eligible, key=lambda hb: float(np.maximum(hb[0] @ target - hb[1], 0).max(initial=0))))
+
+    if chosen:
+        def unpack(x):
+            if mode == 'uniform':
+                return np.r_[x[:2], x[2], 0., 0., x[2]]
+            return x
+
+        def inequalities(x):
+            q = unpack(x)
+            a = q[2:].reshape(2, 2)
+            sv = np.linalg.svd(a, compute_uv=False)
+            target = robot_positions(q, ref)[assignment]
+            values = [sv[-1] - .420001, 1.349999 - sv[0], np.linalg.det(a) - 1e-8,
+                      1.499999 - abs(a[0, 1]) - abs(a[1, 0])]
+            for p, (h, b) in zip(target, chosen):
+                values.extend(b - h @ p - 1e-8)
+            for i, j in combinations(range(len(actual)), 2):
+                d = actual[i] - actual[j]
+                change = (target[i] - target[j]) - d
+                den = change @ change
+                u = np.clip(-(d @ change) / den, 0., 1.) if den else 0.
+                values.append(np.linalg.norm(d + u * change) - (2 * RADIUS + .080001))
+            return np.asarray(values)
+
+        seeds = [projected_root, old_centroid, fitted]
+        for seed in seeds:
+            if mode == 'uniform':
+                x0 = np.r_[seed[:2], np.clip(np.trace(seed[2:].reshape(2, 2))/2, .42001, 1.34999)]
+            else:
+                x0 = seed
+            result = minimize(lambda x: error(unpack(x)), x0, method='SLSQP',
+                              constraints=[{'type': 'ineq', 'fun': inequalities}],
+                              options={'maxiter': 80, 'ftol': 1e-9})
+            add('measured_constrained', unpack(result.x))
+
+    if candidates:
+        _, source, root = min(candidates, key=lambda item: item[0])
+        return root, fit_leader, source
+    return None, fit_leader, 'no_safe_nominal_root'
+
+
 class RRTMPPIFrontend:
     """Plan in centered coordinates; return leader-anchored configurations."""
-    def __init__(self, mode, rng, geometry, iterations=250, reference_speed=.55, history_decision=False, history_joint_path=False, history_link_epsilon=.4, history_current_motion_only=False, history_local_depth=0, history_local_rho=.4, history_persistent=False, history_kernel=False, history_kernel_one_step=False):
+    def __init__(self, mode, rng, geometry, iterations=250, reference_speed=.55,
+                 history_multi_raw=False, history_union_mlp=False, history_union_kernel_frozen=False,
+                 mlp_member_rms=False, mlp_function_reg=False, mlp_fourier=False, mlp_fourier_length=.4):
+        if (mlp_member_rms or mlp_function_reg or mlp_fourier) and not history_union_mlp:
+            raise ValueError('MLP options require history_union_mlp')
+        if sum(map(bool, (history_multi_raw, history_union_mlp, history_union_kernel_frozen))) > 1:
+            raise ValueError('history decision modes are mutually exclusive')
         self.mode=mode;self.rng=rng;self.geometry=geometry
         self.iterations=iterations;self.reference_speed=reference_speed
         self.previous_shape=np.eye(2)
         self.history_decision = None
-        self.use_joint_history = bool(history_joint_path)
-        self.use_local_backup = bool(history_local_depth)
-        self.use_persistent_history = bool(history_persistent)
-        self.use_kernel_history = bool(history_kernel)
-        if sum(bool(x) for x in (history_decision, history_joint_path, history_local_depth, history_persistent, history_kernel)) > 1:
-            raise ValueError('history decision modes are mutually exclusive')
-        if history_local_depth not in (0, 1, 2):
-            raise ValueError('history local depth must be 0, 1 or 2')
-        if history_kernel_one_step and not history_kernel:
-            raise ValueError('history_kernel_one_step requires history_kernel')
-        if self.use_kernel_history:
-            from .history_kernel import HistoryKernelDecision
-            self.history_decision = HistoryKernelDecision(geometry.centered_reference, one_step=history_kernel_one_step)
-        if self.use_local_backup:
-            from .history_local_decision import HistoryLocalDecision
-            self.history_decision = HistoryLocalDecision(geometry.centered_reference, history_local_depth,
-                                                         history_link_epsilon, history_local_rho)
-        if history_decision:
-            from .history_decision import HistoryDecision
-            self.history_decision = HistoryDecision()
-        if history_joint_path:
-            from .history_joint_path import HistoryJointPath
-            self.history_decision = HistoryJointPath(history_link_epsilon, current_motion_only=history_current_motion_only)
-        if self.use_persistent_history:
-            from .history_persistent import PersistentHistoryDecision
-            self.history_decision = PersistentHistoryDecision(geometry.centered_reference, history_link_epsilon, history_local_rho)
+        self.use_multi_union = bool(history_union_mlp or history_union_kernel_frozen)
+        self.use_multi_residual = bool(history_multi_raw or self.use_multi_union)
+        if self.use_multi_union:
+            from .history_local_residual import HistoryMultiUnionDecision
+            self.history_decision = HistoryMultiUnionDecision(
+                geometry.centered_reference, approximator='mlp' if history_union_mlp else 'kernel_frozen',
+                member_rms=mlp_member_rms, function_reg=mlp_function_reg,
+                fourier=mlp_fourier, fourier_length=mlp_fourier_length)
+        elif history_multi_raw:
+            from .history_local_residual import HistoryMultiRawDecision
+            self.history_decision = HistoryMultiRawDecision(geometry.centered_reference)
 
     def plan(self, states, assignment, goal_center, world, regions):
         geom=self.geometry;ref=geom.centered_reference
-        leader_q=fit_q(states,assignment,geom);fit_leader=leader_q.copy();A=leader_q[2:].reshape(2,2)
-        root=leader_q.copy();root[:2]-=A@ref[geom.leader_slot]
+        root, fit_leader, source = select_measured_root(states, assignment, geom, self.mode,
+                                                         self.previous_shape, regions)
         goal=np.r_[goal_center,np.eye(2).ravel()]
-        source='fitted'
-        if not shape_valid(root,self.mode) or not actual_join_safe(states[:,:2],robot_positions(root,ref)[assignment],regions):
-            source='previous_reference'
-            A=self.previous_shape
-            root=np.r_[states[0,:2]-A@ref[assignment[0]],A.ravel()]
-            valid_shape=shape_valid(root,self.mode)
-            safe_join=valid_shape and actual_join_safe(states[:,:2],robot_positions(root,ref)[assignment],regions)
-            if valid_shape and not safe_join:
-                # For a fixed shape, this translation minimizes total squared join distance.
-                source='previous_reference_centroid'
-                root[:2]=(states[:,:2]-ref[assignment]@A.T).mean(axis=0)
-                safe_join=actual_join_safe(states[:,:2],robot_positions(root,ref)[assignment],regions)
-            leader_q=root.copy();leader_q[:2]+=A@ref[geom.leader_slot]
-            if not safe_join:
-                result={'status':'no_safe_nominal_root','root_source':source,'tree':[],'root_leader':leader_q.tolist(),'actual_fit_root':fit_leader.tolist()}
-                if self.use_local_backup or self.use_persistent_history or self.use_kernel_history:
-                    result['statistics']={'history_decision':self.history_decision.record_no_root(world, regions)}
-                return np.empty((0,6)),result
+        if root is None:
+            result={'status':'no_safe_nominal_root','root_source':source,'tree':[],
+                    'root_leader':fit_leader.tolist(),'actual_fit_root':fit_leader.tolist()}
+            if self.history_decision is not None:
+                result['statistics']={'history_decision':self.history_decision.record_no_root(world, regions)}
+            return np.empty((0,6)),result
+        A=root[2:].reshape(2,2)
+        leader_q=root.copy();leader_q[:2]+=A@ref[geom.leader_slot]
         if certify_edge(root,goal,regions,ref) is not None:
             nodes=[];route=[];stats={'direct_goal':True}
-            if self.history_decision is not None and self.use_joint_history:
-                stats['history_decision'] = self.history_decision.record_direct(root, goal, world, regions)
-            if self.use_local_backup or self.use_persistent_history or self.use_kernel_history:
+            if self.history_decision is not None:
                 stats['history_decision'] = self.history_decision.record_direct(root, goal, world, regions)
             vertices=[root.copy(),goal.copy()]
         else:
             nodes, route, stats = plan(
                 root, goal, ref, regions, world, self.rng, self.mode, self.iterations,
                 collect_history_candidates=self.history_decision is not None,
-                collect_certified_edges=self.use_joint_history or self.use_persistent_history)
+                multi_successor=self.use_multi_residual, collect_union_edges=self.use_multi_union)
             if self.history_decision is not None:
-                if self.use_local_backup or self.use_persistent_history or self.use_kernel_history:
-                    selected, evidence = self.history_decision.select(nodes, stats, goal, world, regions)
-                    if self.use_persistent_history:
-                        stats.pop('certified_edges', None)
-                elif self.use_joint_history:
-                    selected, evidence = self.history_decision.select(nodes, stats, ref, goal, world, regions)
-                    stats.pop('certified_edges', None)
-                else:
-                    selected, evidence = self.history_decision.select(nodes, stats, ref, goal, world)
+                selected, evidence = self.history_decision.select(nodes, stats, goal, world, regions)
                 # The tree and candidate evidence already contain endpoint
                 # IDs; avoid exporting duplicate complete branch lists.
                 stats.pop('candidate_full_routes')
@@ -108,8 +187,6 @@ class RRTMPPIFrontend:
             vertices=[nodes[i].q.copy() for i in route]
             if len(vertices)>1 and certify_edge(vertices[-1],goal,regions,ref) is not None:
                 vertices.append(goal.copy())
-                if self.use_local_backup or self.use_persistent_history or self.use_kernel_history:
-                    self.history_decision.record_goal(nodes, route, goal)
         if len(vertices)<2:
             return np.empty((0,6)),{'status':'no_rrt_route','root_source':source,'tree':[],'statistics':stats,'root_leader':leader_q.tolist(),'actual_fit_root':fit_leader.tolist()}
         samples=[vertices[0]]
