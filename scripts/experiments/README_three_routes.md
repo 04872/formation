@@ -32,3 +32,18 @@ RRT 路线用 `scripts/diagnostics/audit_local_affine.py <结果目录>` 独立�
 两次重复不足以推断普遍成功率；超时和 SFC 构建失败均保留在结果中。
 
 四车紧凑 U 形场景采用 RRT* 前端与 MPPI 后端。局部核、Fourier MLP 及同预算对照的运行参数和到达记录见[局部仿射 RRT* 剩余代价学习](../../method/基于历史局部搜索备份的仿射编队候选路径评价.md)。
+
+## 六机柱群中的两种仿射前端
+
+论文贪心多步采样前端与局部 RRT* 前端分别使用 `paper_affine`、`rrt_affine`，都配合 UAV 动力学与 MPPI 后端。柱群为 50、100、150 根，每档使用地图种子 1、2 和规划种子 0、1，各方法每档 4 次。每次运行结束后，用 `audit_paper_formation.py --regions` 对实际轨迹做安全、动力学和走廊审计。完整参数见[本次运行协议](../../results/three_routes/paper_density_rerun_20261201/run_protocol.json)。
+
+从仓库根目录运行以下命令，可由已保存的闭环与审计记录分别生成指标表、轨迹图与视频。
+
+```bash
+/home/eai/projects/env-rebuilt/bin/python scripts/diagnostics/report_paper_density.py results/three_routes/paper_density_rerun_20261201
+/home/eai/projects/env-rebuilt/bin/python scripts/visualization/render_density_paper.py --root results/three_routes/paper_density_rerun_20261201
+```
+
+主表沿用论文表 II 柱群部分的环境分组和五项指标。每一环境按双方共同成功的地图和规划种子取均值。`completion.csv` 给出成功次数与共同样本数，`table_ii_map*_seed*.pdf` 给出各配对的单次结果，`main_runs.csv` 同时保留失败前的轨迹指标与终止原因。求解时间为本机全队 MPPI 后端耗时除以优化次数；前端耗时另列于逐次数据。论文图 9 对应的实际轨迹图按方法分行、按柱群密度分列。
+
+主表及逐次表另外列出论文统一缩放复现的参考行，加粗排名和共同成功的配对只使用两种仿射方法。参考行涵盖实际执行的全部试次，飞行时间只统计通过到达与安全判据的试次。12 次缩放闭环的来源记录在运行协议的 `uniform_reference_root`，也可用 `--uniform-root` 指定。`uniform_runs.csv` 保留逐次指标，`timing_all_runs.csv` 在相同的全部地图和种子上分别统计三种前端及其 MPPI 后端的耗时。
