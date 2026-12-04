@@ -13,3 +13,4 @@ __pycache__/
 **/openspec/**
 **/.pytest_cache/**
 formation/rrt/_region_qp.so
+formation/**/native/*.so
