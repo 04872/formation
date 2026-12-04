@@ -35,7 +35,7 @@ def prepare(template):
     return TriangleBasis(basis,other,weights,1.+np.max(np.sum(abs(weights),axis=1)))
 
 
-def rejected(prepared, position_sets, epsilon, *, deadline=None):
+def rejected(prepared, position_sets, epsilon, *, deadline=None, on_batch=None):
     """Decide D > kappa*epsilon; timeout during enumeration is inconclusive."""
     if any(len(row)==0 for row in position_sets):
         return True
@@ -52,6 +52,8 @@ def rejected(prepared, position_sets, epsilon, *, deadline=None):
         if deadline is not None and perf_counter()>=deadline:
             return False
         ids=np.arange(start,min(start+128,count))
+        if on_batch is not None:
+            on_batch(len(ids))
         ab,ic=np.divmod(ids,len(c))
         ia,ib=np.divmod(ab,len(b))
         triples=np.stack([a[ia],b[ib],c[ic]],axis=1)

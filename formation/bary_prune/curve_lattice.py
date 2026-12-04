@@ -59,7 +59,7 @@ class Lattice:
         return self._lookup[(ix, iy, heading_index)]
 
 
-def build_lattice(bounds, circles, boxes, spacing=0.5, dt=1.0, radius=0.13):
+def build_lattice(bounds, circles, boxes, spacing=0.5, dt=1.0, radius=0.13, *, polyline=False):
     """Build the collision-free lattice in ``(xmin,xmax,ymin,ymax)``.
 
     Circles are ``(cx, cy, radius)`` and boxes are
@@ -67,7 +67,8 @@ def build_lattice(bounds, circles, boxes, spacing=0.5, dt=1.0, radius=0.13):
     moving primitive into 32 intervals; every arc interval is contained in a
     disk centered on its midpoint with radius equal to half its arc length.
     Consequently it can reject tight but feasible paths, never certify a
-    collision because of interpolation between samples.
+    collision because of interpolation between samples. In polyline mode a
+    position has a single state and four translation directions plus waiting.
     """
     xmin, xmax, ymin, ymax = map(float, bounds)
     spacing, dt, radius = float(spacing), float(dt), float(radius)
@@ -99,7 +100,7 @@ def build_lattice(bounds, circles, boxes, spacing=0.5, dt=1.0, radius=0.13):
         for iy in range(iy0, iy1 + 1):
             x, y = ix * spacing, iy * spacing
             if clear(x, y, radius):
-                for h in range(4):
+                for h in range(1 if polyline else 4):
                     lookup[ix, iy, h] = len(nodes)
                     nodes.append((x, y, h * math.pi / 2))
 
@@ -127,6 +128,12 @@ def build_lattice(bounds, circles, boxes, spacing=0.5, dt=1.0, radius=0.13):
     for (ix, iy, h), start in lookup.items():
         x, y, yaw = nodes[start]
         wait[start] = add(start, start, 0.0, 0.0, x, y, yaw)
+        if polyline:
+            for heading, (dx, dy) in enumerate(dirs):
+                end = lookup.get((ix + dx, iy + dy, 0))
+                if end is not None:
+                    add(start, end, spacing / dt, 0., x, y, heading * math.pi / 2)
+            continue
         for turn in (-1, 1):
             end_h = (h + turn) % 4
             add(start, lookup[ix, iy, end_h], 0.0, turn * math.pi / (2 * dt), x, y, yaw)

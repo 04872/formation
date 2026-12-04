@@ -91,6 +91,12 @@ class CurveCBS:
         key = (i, bans)
         if key in self._layers:
             return self._layers[key]
+        forward = self._forward_states(i, bans, T)
+        result = self._backward_layers(i, bans, T, forward)
+        self._layers[key] = result
+        return result
+
+    def _forward_states(self, i, bans, T):
         lat = self.lattice
         forward = [{self.starts[i]}]
         for k in range(1, T + 1):
@@ -99,6 +105,10 @@ class CurveCBS:
                             for pid in lat.outgoing[u]
                             if (k, -1, pid) not in bans
                             and self.reverse[i][lat.primitives[pid].end] <= T-k})
+        return forward
+
+    def _backward_layers(self, i, bans, T, forward):
+        lat = self.lattice
         states = [set() for _ in range(T + 1)]
         edges = [set() for _ in range(T + 1)]
         states[T] = forward[T] & {self.goals[i]}
@@ -108,10 +118,8 @@ class CurveCBS:
                         if lat.primitives[pid].start in forward[k-1]
                         and (k, -1, pid) not in bans}
             states[k-1] = {lat.primitives[pid].start for pid in edges[k]}
-        result = (tuple(tuple(sorted(x)) for x in states),
-                  tuple(tuple(sorted(x)) for x in edges))
-        self._layers[key] = result
-        return result
+        return (tuple(tuple(sorted(x)) for x in states),
+                tuple(tuple(sorted(x)) for x in edges))
 
     def rejected(self, constraints, T, first):
         self.s['cert_calls'] += 1
