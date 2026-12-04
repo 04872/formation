@@ -192,7 +192,10 @@ class CBS:
                         self.s['ct_generated'] += 1
                     continue
             self.s['ct_expanded'] += 1
-            for i, bans in self.split_bans(constraints, paths, T, k, split):
+            branches = self.split_bans(constraints, paths, T, k, split)
+            measure_split = getattr(self, 'measure', False) and getattr(self, '_cert_split_measure', False)
+            enqueued = 0
+            for i, bans in branches:
                 added = constraints[i] | bans
                 child = constraints[:i] + (added,) + constraints[i+1:]
                 if child in seen:
@@ -204,6 +207,9 @@ class CBS:
                     new_paths = paths[:i] + (route,) + paths[i+1:]
                     heappush(queue, (priority(new_paths), next(seq), child, new_paths))
                     self.s['ct_generated'] += 1
+                    enqueued += 1
+            if measure_split:
+                self.s[f'cert_enqueued_{enqueued}'] += 1
         return None
 
     def solve(self, offset):
