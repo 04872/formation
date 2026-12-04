@@ -79,3 +79,13 @@ OPENBLAS_NUM_THREADS=1 ../env-rebuilt/bin/python -m scripts.diagnostics.audit_cb
 ```
 
 [两种容差汇总](../results/cbs_space_ablation/both_tolerances_summary.csv) · [0.23 m 主实验](../results/cbs_space_ablation/runs.csv) · [0.10 m 主实验](../results/cbs_space_ablation_e010/runs.csv) · [同父子节点配对](../results/cbs_space_overlap/children.json) · [共同搜索规则对照](../results/cbs_space_overlap/common_space.json)
+
+## 优先外部基线与跨完工时间的分支语义
+
+后续主对照采用 Maliah、Atzmon 和 Felner（AAMAS 2025）的 \(\mathrm{CBS}_M(\mathrm{EBC},\mathrm{MC})\)。现有固定时限 CBS 的结果保留为内部消融。两者都优化最短整队完工时间。论文算法在根节点为各成员求最短路，高层按 makespan 选取 CT 节点。在子节点重规划一名成员时，以父节点 makespan 为界 B，在界内优先扩展与其他成员当前路径累计冲突较少的低层节点。界内路径不存在时转为寻找超出 B 的最短路径。这样可以利用较早到达成员的时间余量来减少后续冲突。[论文 §3、§4.3–4.4](https://www.ifaamas.org/Proceedings/aamas2025/pdfs/p1418.pdf) · [作者公开实现](https://github.com/maliahamir/CBS-Makespan-Versions)
+
+**三点判据给出节点的整队完工时间下界。** 对当前硬约束 N 和整数时限 B，记该节点中最优整队完工步数为 \(T^*(N)\)。三点判据命中只证明 \(T^*(N)\ge B+1\)。在允许更大 makespan 的 CT 中，可把节点下界提高到 B+1 并按新下界重新入队。保留该节点已有的硬约束，同时分别记录节点的联合下界与当前候选路径的实际完工步数。若以后在更大时限再次调用判据，须使用对应时限的可达集。六车折线错列在 0.10 m 容差下提供了现成的反例：10 步和 11 步均在同一个无附加约束的根节点即被证伪，12 步有整队解。[逐时限记录](../results/cbs_space_ablation_e010/line_staggered_6_full.json)
+
+**极大禁集的几何证据可以跨时限，跳空规则需要重新解释。** 固定冲突物理时刻，设已构造出的具体顶点或运动基元禁集为 \(F_i\)，且 \(\sum_i\min_{v\in F_i}s_i(v)>\theta\)。任意同时选入各自禁集的组合都违反该时刻的仿射约束，与最终到达时间无关。因此可以为每名参与成员建立离开其禁集的子节点。这些子节点的并集覆盖所有完工时间的合法解。若仅知某成员在时限 B 下满足 \(R_i(k;B)\subseteq F_i\)，其子节点仍需保留，当前可赋予至少 B+1 的下界。折线使用顶点身份，圆弧中途使用同层的有向基元身份。原禁集的极大性仍限于构造时的候选域。
+
+外部基线先在普通 MAPF 小实例上核对作者实现与任务适配版的 makespan，再进入编队配对。正式四组均采用相同 EBC 和 MC 规则、实体连续避碰、仿射硬约束、起终状态和预算。主基线对已证实的仿射冲突使用单点或单基元分支，另三组分别加入三点下界、极大集合分支和两者。基础 MC 按车辆间碰撞排序；若扩展 MC 计入仿射违反，须对四组统一开启并单列该因素。记录成功数、完工步数、端到端墙钟、CT 展开、低层展开及越界最短路搜索次数。上述四组属于待测对照，前文 144 次运行均为固定时限 CBS。
