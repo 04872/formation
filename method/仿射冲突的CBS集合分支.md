@@ -75,3 +75,7 @@ OPENBLAS_NUM_THREADS=1 /home/eai/projects/env-rebuilt/bin/python -m scripts.diag
 ```
 
 [求解器](../formation/bary_prune/group_split.py) · [配对原始记录及返回路径](../results/affine_group_split/runs.jsonl) · [可行分支逐次诊断](../results/affine_group_split/witness_traces.json) · [可增长构造结果](../results/affine_group_split/feasible_fan.json)
+
+## 差速状态格上的运动基元约束
+
+对于沿不同圆弧运动的成员，在同一中间时刻检验仿射依赖。发现冲突后，将该层能出现在完整单车路线上的各候选基元映射到该时刻的位置，沿同一误差方向构造禁集。子节点按运动基元 ID 施加约束，同端点的其他安全运动仍可使用。[连续冲突检测、分支推导与四至八车跟踪实验](差速状态格上的仿射编队CBS.md)
