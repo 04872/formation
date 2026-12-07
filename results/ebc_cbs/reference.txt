@@ -1,0 +1,3 @@
+swap: reference=5 adapted=5 status=success
+cross: reference=5 adapted=5 status=success
+wall: reference=8 adapted=8 status=success

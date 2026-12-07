@@ -85,7 +85,7 @@ class CurveChecker:
             return coeff, err, None
         raise NumericalAmbiguity('affine feasibility lies within numerical tolerance')
 
-    def check(self, motions):
+    def check(self, motions, *, include_pairs=True):
         motions = tuple(motions)
         if len(motions) != self.n:
             raise ValueError('one primitive per template member is required')
@@ -93,7 +93,7 @@ class CurveChecker:
         if dt < 0 or any(abs(float(m.dt) - dt) > 1e-12 for m in motions):
             raise ValueError('primitives must have the same nonnegative duration')
         accel = np.array([abs(float(m.v) * float(m.w)) for m in motions])
-        pairs = tuple(combinations(range(self.n), 2))
+        pairs = tuple(combinations(range(self.n), 2)) if include_pairs else ()
         cache = {}
 
         # Equal angular rates rotate their weighted accelerations together.
