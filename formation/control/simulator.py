@@ -111,9 +111,6 @@ class MultiRobotSimulator:
         cycle_end_indices: list[int] = []
         per_cycle_step_counts: list[int] = []
         per_cycle_preview_points: list[list[tuple[float, float]]] = []
-        per_cycle_strip_cells: list[list[tuple]] = []
-        per_cycle_chord_centers: list[list[tuple[float, float]]] = []
-        per_cycle_chord_endpoints: list[list[tuple[tuple[float, float], tuple[float, float]]]] = []
         per_cycle_centerline: list[list[tuple[float, float]]] = []
         total_polyline_length = self._polyline_length(global_path.waypoints_xy)
         total_steps_needed = int(math.ceil(total_polyline_length / (self.controller.config.v_max * self.controller.config.dt * 0.6)))
@@ -156,10 +153,9 @@ class MultiRobotSimulator:
             if feasibility is not None:
                 # Swept-band feasibility builds its own band internally.
                 feas_results = feasibility.check_multi(
-                    map_data, preview, None, formations, robot_radius, safety_margin,
+                    map_data, preview, formations, robot_radius, safety_margin,
                     current_formation=current_formation, current_states=current_states,
                 )
-                cb = None
                 # Pick best (first feasible, width‑descending)
                 feasible = [r for r in feas_results if r.is_feasible]
                 if feasible:
@@ -185,7 +181,7 @@ class MultiRobotSimulator:
                 guide = selector.guide_generator.build(eval_ev, sel_fm,
                     current_formation=current_formation, current_assignment=current_assignment)
                 selection = type('obj', (object,), {
-                    'curve_band': cb, 'evaluations': [],
+                    'evaluations': [],
                     'selected_evaluation': eval_ev,
                     'selected_formation': sel_fm, 'guide': guide,
                 })()
@@ -200,15 +196,6 @@ class MultiRobotSimulator:
                 )
                 per_cycle_centerline.append([])
             per_cycle_preview_points.append(list(preview.points_xy))
-            cb = selection.curve_band
-            if cb is not None:
-                per_cycle_strip_cells.append([cell.vertices_xy for cell in cb.strip_cells])
-                per_cycle_chord_centers.append([sample.center_xy for sample in cb.samples])
-                per_cycle_chord_endpoints.append([(sample.left_xy, sample.right_xy) for sample in cb.samples])
-            else:
-                per_cycle_strip_cells.append([])
-                per_cycle_chord_centers.append([])
-                per_cycle_chord_endpoints.append([])
             controller_reference = reference_builder.build(selection.guide, current_states=current_states)
             if controller_reference.sample_count == 0:
                 logger.set_planning_failure()
@@ -316,9 +303,6 @@ class MultiRobotSimulator:
                 "plan_wall_time_s": plan_wall_time_s,
                 "solve_wall_time_s": solve_wall_time_s,
                 "per_cycle_preview_points": per_cycle_preview_points,
-                "per_cycle_strip_cells": per_cycle_strip_cells,
-                "per_cycle_chord_centers": per_cycle_chord_centers,
-                "per_cycle_chord_endpoints": per_cycle_chord_endpoints,
                 "per_cycle_centerline": per_cycle_centerline,
                 "metrics": metrics_result,
                 "metrics_timeseries": logger.timeseries_dict(),

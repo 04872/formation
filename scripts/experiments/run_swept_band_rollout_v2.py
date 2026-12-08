@@ -152,7 +152,7 @@ def build_pipeline(
     init_eval = next((ev for ev in selection.evaluations if ev.formation_name == initial_form_name), None)
     if init_eval is None:
         init_eval = selector.evaluate_candidate_formation(
-            map_data, preview, None, init_fm, robot_radius, safety_margin)
+            map_data, preview, init_fm, robot_radius, safety_margin)
         selection.evaluations.append(init_eval)
     init_guide = selector.guide_generator.build(init_eval, init_fm)
     controller_reference = reference_builder.build(init_guide)
@@ -162,8 +162,8 @@ def build_pipeline(
     selection.guide = init_guide
 
     # Inject swept‑band feasibility
-    from formation.geometry.formation_feasibility import FeasibilityConfig, FormationFeasibility
-    simulator._feasibility = FormationFeasibility(FeasibilityConfig(mode="swept_band_v2"))
+    from formation.geometry.formation_feasibility import FormationFeasibility
+    simulator._feasibility = FormationFeasibility()
     trace = simulator.simulate_full_path(
         initial_states, map_data, global_path, formations,
         preview_planner, selector, reference_builder,

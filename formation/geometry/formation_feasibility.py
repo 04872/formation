@@ -11,8 +11,6 @@ from formation.control.mpc_controller import query_distance_field
 from formation.geometry.swept_band import SweptBand, SweptBandBuilder
 from formation.types import (
     AssignmentResult,
-    CurveBand,
-    EmbeddingQPResult,
     FormationSpec,
     LocalPreviewPath,
     MapData,
@@ -35,31 +33,18 @@ class FormationFeasibilityResult:
     safety_margin_m: float
     offset_cost: float
     heading_cost: float
-    lateral_offsets_m: list[float]
-    heading_offsets_rad: list[float]
     assignment: AssignmentResult | None
-    embedding_qp_result: EmbeddingQPResult | None
     failure_reason: str
     metadata: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
 class FeasibilityConfig:
-    max_heading_offset_rad: float = 0.30
-    heading_grid_size: int = 31
-    lateral_grid_size: int = 31
-    mode: str = "swept_band_v2"
     feasibility_tol_m: float = 0.05
     bspline_control_count: int = 6
     collocation_points: int = 30
-    verification_points: int = 60
     embed_margin_m: float = 0.0
-    ref_weight: float = 1.0
-    smooth2_weight: float = 0.5
-    smooth3_weight: float = 0.2
-    clearance_weight: float = 0.05
     max_opt_iters: int = 200
-    feasibility_tol: float = 1e-4
 
 
 def _make_preview_from_curve(pts_xy, source_mode: str = "v2_cr") -> LocalPreviewPath:
@@ -120,14 +105,12 @@ class FormationFeasibility:
         self,
         map_data: MapData,
         preview_path: LocalPreviewPath,
-        curve_band: CurveBand | None,
         formation: FormationSpec,
         robot_radius: float,
         safety_margin: float,
         current_formation: FormationSpec | None = None,
         current_states: list[RobotState] | None = None,
     ) -> FormationFeasibilityResult:
-        del curve_band
         return self._check_swept_v2(
             map_data,
             preview_path,
@@ -142,7 +125,6 @@ class FormationFeasibility:
         self,
         map_data: MapData,
         preview_path: LocalPreviewPath,
-        curve_band: CurveBand | None,
         formations: list[FormationSpec],
         robot_radius: float,
         safety_margin: float,
@@ -152,7 +134,6 @@ class FormationFeasibility:
         preference_order: list[str] | None = None,
         stop_at_first_feasible: bool = True,
     ) -> list[FormationFeasibilityResult]:
-        del curve_band
         return self._check_multi_v2(
             map_data,
             preview_path,
@@ -899,10 +880,7 @@ class FormationFeasibility:
             safety_margin_m=min_cl - required,
             offset_cost=0.0,
             heading_cost=0.0,
-            lateral_offsets_m=[],
-            heading_offsets_rad=[],
             assignment=assignment,
-            embedding_qp_result=None,
             failure_reason="" if feasible else "slot_outside_swept_band",
             metadata=metadata or {},
         )
@@ -960,7 +938,6 @@ class FormationFeasibility:
 def _infeasible(
     name: str,
     reason: str,
-    embedding: EmbeddingQPResult | None = None,
 ) -> FormationFeasibilityResult:
     return FormationFeasibilityResult(
         formation_name=name,
@@ -968,17 +945,14 @@ def _infeasible(
         center_points_xy=[],
         heading_rads=[],
         slot_points_by_step_xy=[],
-        min_corridor_margin_m=0.0 if embedding is None else embedding.min_corridor_margin_m,
-        corridor_violation_cost=0.0 if embedding is None else embedding.corridor_violation_cost,
+        min_corridor_margin_m=0.0,
+        corridor_violation_cost=0.0,
         min_slot_clearance_m=0.0,
         mean_clearance_m=0.0,
         safety_margin_m=0.0,
-        offset_cost=0.0 if embedding is None else embedding.offset_cost,
-        heading_cost=0.0 if embedding is None else embedding.heading_cost,
-        lateral_offsets_m=[],
-        heading_offsets_rad=[],
+        offset_cost=0.0,
+        heading_cost=0.0,
         assignment=None,
-        embedding_qp_result=embedding,
         failure_reason=reason,
     )
 

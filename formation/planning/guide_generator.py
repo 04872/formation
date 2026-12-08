@@ -75,7 +75,6 @@ class GuideGenerator:
             "mean_heading_offset_rad": selected_eval.metadata.get("mean_heading_offset_rad", selected_eval.heading_offset_rad),
             "mean_clearance_m": selected_eval.metadata.get("mean_clearance_m", 0.0),
             "refined_band_centerline": selected_eval.metadata.get("refined_band_centerline", []),
-            "safe_strip_cells": selected_eval.metadata.get("safe_strip_cells", []),
             "frontend_status": dict(selected_eval.metadata.get("frontend_status", {})),
             "curve_band_source_mode": selected_eval.metadata.get("curve_band_source_mode"),
             "score_total": selected_eval.score_breakdown.total_score,

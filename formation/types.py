@@ -102,51 +102,6 @@ class FormationSpec:
 
 
 @dataclass
-class CurveBandSample:
-    arc_length_s: float
-    center_xy: Point2D
-    tangent_xy: Point2D
-    normal_xy: Point2D
-    left_xy: Point2D
-    right_xy: Point2D
-    half_width_m: float
-    direction_offset_rad: float
-    metadata: dict[str, Any] = field(default_factory=dict)
-
-
-@dataclass
-class CurveBandStripCell:
-    start_index: int
-    end_index: int
-    left_start_xy: Point2D
-    right_start_xy: Point2D
-    right_end_xy: Point2D
-    left_end_xy: Point2D
-    metadata: dict[str, Any] = field(default_factory=dict)
-
-    @property
-    def vertices_xy(self) -> tuple[Point2D, Point2D, Point2D, Point2D]:
-        return (
-            self.left_start_xy,
-            self.right_start_xy,
-            self.right_end_xy,
-            self.left_end_xy,
-        )
-
-
-@dataclass
-class CurveBand:
-    samples: list[CurveBandSample]
-    strip_cells: list[CurveBandStripCell]
-    source_mode: str
-    metadata: dict[str, Any] = field(default_factory=dict)
-
-    @property
-    def sample_count(self) -> int:
-        return len(self.samples)
-
-
-@dataclass
 class AssignmentResult:
     assignment: tuple[int, ...]
     total_cost: float

@@ -3,10 +3,9 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field
 
-from formation.geometry.formation_feasibility import FeasibilityConfig, FormationFeasibility, FormationFeasibilityResult
+from formation.geometry.formation_feasibility import FormationFeasibility, FormationFeasibilityResult
 from formation.planning.guide_generator import GuideGenerator
 from formation.types import (
-    CurveBand,
     FormationCandidateEvaluation,
     FormationGuide,
     FormationScoreBreakdown,
@@ -30,9 +29,7 @@ class SelectorWeights:
 
 @dataclass
 class SelectorConfig:
-    lateral_offset_samples: int = 5
     max_heading_offset_rad: float = 0.30
-    heading_offset_samples: int = 5
     weights: SelectorWeights = field(default_factory=SelectorWeights)
     formation_preference: tuple[str, ...] = ("horizontal_line", "t_shape", "square", "compact", "column")
     hysteresis_dwell: int = 3
@@ -40,7 +37,6 @@ class SelectorConfig:
 
 @dataclass
 class SelectedFormationResult:
-    curve_band: CurveBand | None
     evaluations: list[FormationCandidateEvaluation]
     selected_evaluation: FormationCandidateEvaluation
     selected_formation: FormationSpec
@@ -51,14 +47,7 @@ class FormationSelector:
     def __init__(self, config: SelectorConfig | None = None) -> None:
         self.config = config or SelectorConfig()
         self.guide_generator = GuideGenerator()
-        self.feasibility: FormationFeasibility = FormationFeasibility(
-            FeasibilityConfig(
-                mode="swept_band_v2",
-                max_heading_offset_rad=self.config.max_heading_offset_rad,
-                heading_grid_size=max(11, 2 * self.config.heading_offset_samples + 1),
-                lateral_grid_size=max(11, 2 * self.config.lateral_offset_samples + 1),
-            )
-        )
+        self.feasibility = FormationFeasibility()
         self._hysteresis_counter: dict[str, int] = {}
         self._preference_rank: dict[str, int] = {name: idx for idx, name in enumerate(self.config.formation_preference)}
 
@@ -72,18 +61,6 @@ class FormationSelector:
         feasibility: FormationFeasibilityResult,
     ) -> FormationCandidateEvaluation:
         required = robot_radius + safety_margin
-        mean_lat = (
-            sum(feasibility.lateral_offsets_m) / len(feasibility.lateral_offsets_m)
-            if feasibility.lateral_offsets_m else 0.0
-        )
-        mean_hdg = (
-            sum(feasibility.heading_offsets_rad) / len(feasibility.heading_offsets_rad)
-            if feasibility.heading_offsets_rad else 0.0
-        )
-        preview_alignment_cost = (
-            sum(value * value for value in feasibility.lateral_offsets_m) / len(feasibility.lateral_offsets_m)
-            if feasibility.lateral_offsets_m else 0.0
-        )
         terminal_meta = self._terminal_alignment_metadata(preview_path, feasibility.center_points_xy, feasibility.heading_rads)
         band_feasible = (
             feasibility.min_corridor_margin_m >= -1e-9
@@ -94,12 +71,10 @@ class FormationSelector:
             formation,
             feasibility,
             switch_cost=switch_cost,
-            preview_alignment_cost=preview_alignment_cost,
             terminal_alignment_error_rad=terminal_meta["score_terminal_alignment_error_rad"],
             terminal_alignment_weight=terminal_meta["score_terminal_alignment_weight"],
         )
         frontend_status = {
-            "curve_band_built": False,
             "embedding_feasible": feasibility.is_feasible,
             "corridor_feasible": band_feasible,
             "is_safe": feasibility.is_feasible,
@@ -107,16 +82,12 @@ class FormationSelector:
         }
         metadata = dict(feasibility.metadata)
         metadata.update({
-            "mean_lateral_offset_m": mean_lat,
-            "mean_heading_offset_rad": mean_hdg,
             "mean_clearance_m": feasibility.mean_clearance_m,
             "required_clearance_m": required,
             "curve_band_source_mode": preview_path.source_mode,
             "refined_band_centerline": list(feasibility.center_points_xy),
-            "safe_strip_cells": [],
             "frontend_status": frontend_status,
             "curve_band_metadata": dict(feasibility.metadata),
-            "preview_alignment_cost": preview_alignment_cost,
             "embedding_is_feasible": feasibility.is_feasible,
             "embedding_failure_reason": feasibility.failure_reason if not feasibility.is_feasible else "",
             "min_corridor_margin_m": feasibility.min_corridor_margin_m,
@@ -137,9 +108,6 @@ class FormationSelector:
             heading_rads=feasibility.heading_rads,
             slot_points_by_step_xy=feasibility.slot_points_by_step_xy,
             assignment=feasibility.assignment,
-            embedding_qp_result=feasibility.embedding_qp_result,
-            lateral_offset_m=mean_lat,
-            heading_offset_rad=mean_hdg,
             min_slot_clearance_m=feasibility.min_slot_clearance_m,
             failure_reason=feasibility.failure_reason,
             metadata=metadata,
@@ -149,7 +117,6 @@ class FormationSelector:
         self,
         map_data: MapData,
         preview_path: LocalPreviewPath,
-        curve_band: CurveBand | None,
         formation: FormationSpec,
         robot_radius: float,
         safety_margin: float,
@@ -157,7 +124,7 @@ class FormationSelector:
         current_states: list[RobotState] | None = None,
     ) -> FormationCandidateEvaluation:
         feasibility = self.feasibility.check(
-            map_data, preview_path, curve_band, formation,
+            map_data, preview_path, formation,
             robot_radius, safety_margin,
             current_formation=current_formation,
             current_states=current_states,
@@ -185,7 +152,6 @@ class FormationSelector:
         feasibility_results = self.feasibility.check_multi(
             map_data,
             preview_path,
-            None,
             formations,
             robot_radius,
             safety_margin,
@@ -215,7 +181,6 @@ class FormationSelector:
             current_assignment=current_assignment,
         )
         return SelectedFormationResult(
-            curve_band=None,
             evaluations=evaluations,
             selected_evaluation=selected_eval,
             selected_formation=selected_formation,
@@ -274,7 +239,6 @@ class FormationSelector:
         feasibility: FormationFeasibilityResult,
         *,
         switch_cost: float,
-        preview_alignment_cost: float,
         terminal_alignment_error_rad: float,
         terminal_alignment_weight: float,
     ) -> FormationScoreBreakdown:
@@ -291,7 +255,6 @@ class FormationSelector:
             safety_margin_m=feasibility.safety_margin_m,
             mean_clearance_m=feasibility.mean_clearance_m,
             min_slot_clearance_m=feasibility.min_slot_clearance_m,
-            preview_alignment_cost=preview_alignment_cost,
             metadata={
                 "score_terminal_alignment_error_rad": terminal_alignment_error_rad,
                 "score_terminal_alignment_weight": terminal_alignment_weight,

@@ -133,7 +133,7 @@ def build_pipeline(
     square_eval = next((ev for ev in selection.evaluations if ev.formation_name == "square"), None)
     if square_eval is None:
         square_eval = selector.evaluate_candidate_formation(
-            map_data, preview, None, square, robot_radius, safety_margin,
+            map_data, preview, square, robot_radius, safety_margin,
         )
         selection.evaluations.append(square_eval)
     square_guide = selector.guide_generator.build(square_eval, square)
