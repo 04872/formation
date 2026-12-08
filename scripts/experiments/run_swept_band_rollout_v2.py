@@ -70,11 +70,16 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--goal-tolerance", type=float, default=None)
     p.add_argument("--max-replans", type=int, default=None)
     p.add_argument("--replan-interval", type=int, default=10)
+    p.add_argument("--centerline-controls", type=int, default=6,
+                   help="Number of piecewise Bézier centerline control points (default: 6)")
     p.add_argument("--fps", type=int, default=12)
     p.add_argument("--no-mp4", action="store_true")
     p.add_argument("--out-dir", type=Path, default=Path("results"),
                    help="Output directory (default: results/)")
-    return p.parse_args()
+    args = p.parse_args()
+    if args.centerline_controls < 3:
+        p.error('--centerline-controls must be at least 3')
+    return args
 
 
 def _map_type(args) -> str:
@@ -106,6 +111,7 @@ def build_map_config(map_type: str, robot_radius: float):
 def build_pipeline(
     map_type: str, preview_distance: float, *,
     goal_tolerance: float | None, max_replans: int | None, replan_interval: int,
+    centerline_controls: int = 6,
 ):
     robot_radius = 0.09
     safety_margin = 0.06
@@ -164,6 +170,7 @@ def build_pipeline(
     # Inject swept‑band feasibility
     from formation.geometry.formation_feasibility import FormationFeasibility
     simulator._feasibility = FormationFeasibility()
+    simulator._feasibility.config.bspline_control_count = centerline_controls
     trace = simulator.simulate_full_path(
         initial_states, map_data, global_path, formations,
         preview_planner, selector, reference_builder,
@@ -718,6 +725,7 @@ def main():
         goal_tolerance=args.goal_tolerance,
         max_replans=args.max_replans,
         replan_interval=args.replan_interval,
+        centerline_controls=args.centerline_controls,
     )
     s = trace_summary(ctx["trace"])
     print(f"goal={s['goal_distance']:.2f}m cycles={s['replanning_cycles']} "

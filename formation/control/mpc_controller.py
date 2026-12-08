@@ -26,6 +26,7 @@ class _SolverCacheEntry:
     opti: Any
     variables: dict[str, Any]
     parameters: dict[str, Any]
+    map_data: MapData
 
 
 @dataclass(frozen=True)
@@ -118,7 +119,85 @@ class DistributedFormationMPC:
             results = [self._solve_robot_from_input(solve_input) for solve_input in solve_inputs]
 
         results.sort(key=lambda item: item[1].robot_index)
-        return [command for command, _ in results], [prediction for _, prediction in results]
+        commands = [command for command, _ in results]
+        predictions = [prediction for _, prediction in results]
+        commands = self._filter_commands(states, commands, predictions, map_data)
+        return commands, predictions
+
+    def _filter_commands(self, states, commands, predictions, map_data):
+        """Certify the simultaneously executed straight segments from actual states."""
+        dt = self.config.dt
+        clearance = self.config.robot_radius
+        separation = 2.0 * self.config.robot_radius
+        starts = np.asarray([s.position_xy for s in states], dtype=float)
+        velocities = np.asarray([[c.v * math.cos(s.yaw), c.v * math.sin(s.yaw)]
+                                 for s, c in zip(states, commands)])
+
+        def safe(scales):
+            ends = starts + dt * np.asarray(scales)[:, None] * velocities
+            for a, b in zip(starts, ends):
+                length = float(np.linalg.norm(b - a))
+                count = max(1, int(math.ceil(length / (map_data.resolution * 0.25))))
+                # Distance is 1-Lipschitz; account for the gap between samples.
+                margin = length / (2 * count)
+                for t in np.linspace(0.0, 1.0, count + 1):
+                    if _clearance_lower_bound(map_data, a + t * (b - a)) < clearance + margin - 1e-9:
+                        return False
+            for i in range(len(states)):
+                for j in range(i):
+                    r = starts[i] - starts[j]
+                    delta = (ends[i] - starts[i]) - (ends[j] - starts[j])
+                    denom = float(delta @ delta)
+                    t = float(np.clip(-r @ delta / denom, 0.0, 1.0)) if denom > 1e-16 else 0.0
+                    if np.linalg.norm(r + t * delta) < separation - 1e-9:
+                        return False
+            return True
+
+        scales = np.ones(len(states))
+        if not safe(scales):
+            if not safe(np.zeros(len(states))):
+                raise RuntimeError("Current robot states cannot be certified safe by the distance field")
+            # Preserve motion of unrelated robots if stopping one robot resolves
+            # the complete joint collision check; otherwise scale the whole set.
+            candidates = []
+            for i in range(len(states)):
+                test = scales.copy()
+                test[i] = 0.0
+                if safe(test):
+                    lo, hi = 0.0, 1.0
+                    for _ in range(18):
+                        mid = (lo + hi) / 2.0
+                        test[i] = mid
+                        if safe(test):
+                            lo = mid
+                        else:
+                            hi = mid
+                    test[i] = lo
+                    candidates.append(test.copy())
+            if candidates:
+                scales = max(candidates, key=lambda s: float(s @ np.linalg.norm(velocities, axis=1)))
+            else:
+                lo, hi = 0.0, 1.0
+                for _ in range(18):
+                    mid = (lo + hi) / 2.0
+                    if safe(np.full(len(states), mid)):
+                        lo = mid
+                    else:
+                        hi = mid
+                scales.fill(lo)
+        filtered = [ControlCommand(v=scale * c.v, omega=c.omega) for scale, c in zip(scales, commands)]
+        if np.any(scales < 1.0):
+            for state, pred, command, scale in zip(states, predictions, filtered, scales):
+                pred.metadata["safety_speed_scale"] = float(scale)
+                pred.commands[0] = command
+                # The remaining plan no longer starts at the predicted second state.
+                pred.positions_xy = [pred.positions_xy[0]]
+                pred.yaw_rads = [pred.yaw_rads[0]]
+                for planned in pred.commands:
+                    state = self.propagate_state(state, planned)
+                    pred.positions_xy.append(state.position_xy)
+                    pred.yaw_rads.append(state.yaw)
+        return filtered
 
     def _solve_robot_from_input(self, solve_input: _RobotSolveInput) -> tuple[ControlCommand, RobotPrediction]:
         return self.solve_robot(
@@ -187,7 +266,8 @@ class DistributedFormationMPC:
             os.close(devnull)
             try:
                 solution = solver.opti.solve()
-            except RuntimeError:
+            except RuntimeError as exc:
+                solver_error = str(exc)
                 solution = None
             finally:
                 os.dup2(old_fd, 1)
@@ -231,7 +311,7 @@ class DistributedFormationMPC:
                 positions_xy=positions_xy,
                 yaw_rads=yaw_rads,
                 commands=list(commands),
-                obstacle_slacks=[0.0 for _ in range(H + 1)],
+                obstacle_slacks=[0.0] + np.asarray(solution.value(solver.variables["eps_obs"]), dtype=float).reshape(-1).tolist(),
                 neighbor_slacks=neighbor_slacks,
                 metadata={
                     "neighbor_robot_indices": indices,
@@ -239,7 +319,7 @@ class DistributedFormationMPC:
                     "solver_status": solver.opti.stats().get("return_status", "unknown"),
                 },
             )
-            return commands[0], prediction
+            return self._filter_commands([state], [commands[0]], [prediction], map_data)[0], prediction
 
         # ── solver-failure fallback: open-loop track the reference ──
         H = self.config.horizon_steps
@@ -266,15 +346,16 @@ class DistributedFormationMPC:
             positions_xy=positions_xy,
             yaw_rads=yaw_rads,
             commands=list(commands),
-            obstacle_slacks=[0.0 for _ in range(H + 1)],
+            obstacle_slacks=[float("nan") for _ in range(H + 1)],
             neighbor_slacks=neighbor_slacks,
             metadata={
                 "neighbor_robot_indices": indices,
                 "objective": float("nan"),
                 "solver_status": "fallback_open_loop",
+                "solver_error": solver_error,
             },
         )
-        return commands[0], prediction
+        return self._filter_commands([state], [commands[0]], [prediction], map_data)[0], prediction
 
     def propagate_state(self, state: RobotState, command: ControlCommand) -> RobotState:
         dt = self.config.dt
@@ -411,10 +492,10 @@ class DistributedFormationMPC:
         cache_key = (id(map_data), self.config.horizon_steps, neighbor_count, solver_slot)
         with self._cache_lock:
             if cache_key not in self._solver_cache:
-                self._solver_cache[cache_key] = self._build_solver(neighbor_count)
+                self._solver_cache[cache_key] = self._build_solver(neighbor_count, map_data)
             return self._solver_cache[cache_key]
 
-    def _build_solver(self, neighbor_count: int) -> _SolverCacheEntry:
+    def _build_solver(self, neighbor_count: int, map_data: MapData) -> _SolverCacheEntry:
         ca = _require_casadi()
         opti = ca.Opti()
         H = self.config.horizon_steps
@@ -431,6 +512,15 @@ class DistributedFormationMPC:
         reference = opti.parameter(5, H + 1)
         reference_tangents = opti.parameter(2, H + 1)
         previous_command = opti.parameter(2)
+        eps_obs = opti.variable(1, H)
+        opti.subject_to(opti.bounded(0, eps_obs, self.config.safety_margin))
+        res = map_data.resolution
+        ox, oy = map_data.origin_xy
+        xs = ox + (np.arange(map_data.cols) + 0.5) * res
+        ys = oy + (np.arange(map_data.rows) + 0.5) * res
+        values = np.asarray(map_data.distance_field, dtype=float)
+        values = np.where(np.isfinite(values), values, map_data.width_m + map_data.height_m)
+        distance = ca.interpolant("distance", "linear", [xs, ys], values.T.ravel(order="F"))
 
         neighbor_positions = opti.parameter(2 * neighbor_count, H + 1) if neighbor_count > 0 else None
         neighbor_reference_positions = opti.parameter(2 * neighbor_count, H + 1) if neighbor_count > 0 else None
@@ -443,29 +533,26 @@ class DistributedFormationMPC:
         opti.subject_to(dx[:, 0] == dx0)
 
         for k in range(H):
-            # Linearized unicycle tracking-error dynamics around the reference.
-            theta_ref = reference[2, k]
-            v_ref = reference[3, k]
-            cos_ref = ca.cos(theta_ref)
-            sin_ref = ca.sin(theta_ref)
-
-            opti.subject_to(
-                dx[0, k + 1]
-                == dx[0, k]
-                - dt * v_ref * sin_ref * dx[2, k]
-                + dt * cos_ref * du[0, k]
-            )
-            opti.subject_to(
-                dx[1, k + 1]
-                == dx[1, k]
-                + dt * v_ref * cos_ref * dx[2, k]
-                + dt * sin_ref * du[0, k]
-            )
-            opti.subject_to(dx[2, k + 1] == dx[2, k] + dt * du[1, k])
+            actual_x = reference[0, k] + dx[0, k]
+            actual_y = reference[1, k] + dx[1, k]
+            actual_yaw = reference[2, k] + dx[2, k]
+            next_x = reference[0, k + 1] + dx[0, k + 1]
+            next_y = reference[1, k + 1] + dx[1, k + 1]
+            opti.subject_to(next_x == actual_x + dt * (reference[3, k] + du[0, k]) * ca.cos(actual_yaw))
+            opti.subject_to(next_y == actual_y + dt * (reference[3, k] + du[0, k]) * ca.sin(actual_yaw))
+            opti.subject_to(dx[2, k + 1] == dx[2, k] + dt * du[1, k]
+                            + reference[2, k] + dt * reference[4, k] - reference[2, k + 1])
 
             # Hard input bounds on absolute commands u = u_ref + du.
             opti.subject_to(opti.bounded(0.0, reference[3, k] + du[0, k], self.config.v_max))
             opti.subject_to(opti.bounded(-self.config.omega_max, reference[4, k] + du[1, k], self.config.omega_max))
+            threshold = self.config.robot_radius + self.config.safety_margin - eps_obs[0, k]
+            for alpha in (0.5, 1.0):
+                px = actual_x + alpha * (next_x - actual_x)
+                py = actual_y + alpha * (next_y - actual_y)
+                opti.subject_to(distance(ca.vertcat(px, py)) >= threshold + math.sqrt(2.0) * res)
+                opti.subject_to(opti.bounded(ox + threshold, px, ox + map_data.width_m - threshold))
+                opti.subject_to(opti.bounded(oy + threshold, py, oy + map_data.height_m - threshold))
 
             objective += (
                 w.position * (dx[0, k] ** 2 + dx[1, k] ** 2)
@@ -483,6 +570,7 @@ class DistributedFormationMPC:
 
         # Terminal slot-tracking error.
         objective += w.terminal_position * (dx[0, H] ** 2 + dx[1, H] ** 2)
+        objective += w.obstacle_slack * ca.sumsqr(eps_obs)
 
         # ── Clean error-coordinate consensus terms ───────────────────────
         # Absolute position alias: p_i,k = p_ref_i,k + dx_i,k.
@@ -556,19 +644,18 @@ class DistributedFormationMPC:
 
         opti.minimize(objective)
         opti.solver(
-            "qrsqp",
+            "ipopt",
             {
                 "print_time": False,
-                "print_header": False,
-                "qpsol": "osqp",
-                "qpsol_options": {"verbose": False},
-                "hessian_approximation": "exact",
-                "max_iter": 30,
+                "ipopt.print_level": 0,
+                "ipopt.sb": "yes",
+                "ipopt.max_iter": 100,
+                "ipopt.tol": 1e-5,
             },
         )
         return _SolverCacheEntry(
             opti=opti,
-            variables={"dx": dx, "du": du, "eps_cbf": eps_cbf_out},
+            variables={"dx": dx, "du": du, "eps_cbf": eps_cbf_out, "eps_obs": eps_obs},
             parameters={
                 "dx0": dx0,
                 "reference": reference,
@@ -581,6 +668,7 @@ class DistributedFormationMPC:
                 "neighbor_reference_tangents": neighbor_reference_tangents,
                 "cbf_rbar_next": cbf_rbar_next,
             },
+            map_data=map_data,
         )
 
     def _set_parameter_values(
@@ -630,23 +718,12 @@ class DistributedFormationMPC:
             state.y - reference_matrix[1, 0],
             wrap_to_pi(state.yaw - reference_matrix[2, 0]),
         ], dtype=float)
-        du_init = np.zeros((2, H), dtype=float)
+        du_init = -reference_matrix[3:5, :H].copy()
         for k in range(H):
-            th = reference_matrix[2, k]
-            v_ref = reference_matrix[3, k]
-            dx_init[0, k + 1] = (
-                dx_init[0, k]
-                - dt * v_ref * math.sin(th) * dx_init[2, k]
-                + dt * math.cos(th) * du_init[0, k]
-            )
-            dx_init[1, k + 1] = (
-                dx_init[1, k]
-                + dt * v_ref * math.cos(th) * dx_init[2, k]
-                + dt * math.sin(th) * du_init[0, k]
-            )
-            dx_init[2, k + 1] = dx_init[2, k] + dt * du_init[1, k]
+            dx_init[:, k + 1] = np.array([state.x, state.y, state.yaw]) - reference_matrix[:3, k + 1]
         solver.opti.set_initial(solver.variables["dx"], dx_init)
         solver.opti.set_initial(solver.variables["du"], du_init)
+        solver.opti.set_initial(solver.variables["eps_obs"], self.config.safety_margin)
         eps_cbf = solver.variables.get("eps_cbf")
         if eps_cbf is not None:
             solver.opti.set_initial(
@@ -703,6 +780,17 @@ class DistributedFormationMPC:
         )
 
 
+def _clearance_lower_bound(map_data: MapData, point_xy) -> float:
+    """Lower bound after rasterization and interpolation error, including map edges."""
+    x, y = point_xy
+    ox, oy = map_data.origin_xy
+    edge = min(x - ox, y - oy, ox + map_data.width_m - x, oy + map_data.height_m - y)
+    field = query_distance_field(map_data, (float(x), float(y)))
+    if math.isnan(field):  # interpolation of an all-infinite (obstacle-free) field
+        return edge
+    return min(edge, field - math.sqrt(2.0) * map_data.resolution)
+
+
 def query_distance_field(map_data: MapData, point_xy: Point2D) -> float:
     x, y = point_xy
     origin_x, origin_y = map_data.origin_xy
@@ -722,6 +810,8 @@ def query_distance_field(map_data: MapData, point_xy: Point2D) -> float:
     value10 = float(map_data.distance_field[y0, x1])
     value01 = float(map_data.distance_field[y1, x0])
     value11 = float(map_data.distance_field[y1, x1])
+    if all(math.isinf(v) for v in (value00, value10, value01, value11)):
+        return math.inf
     return (
         (1.0 - wx) * (1.0 - wy) * value00
         + wx * (1.0 - wy) * value10

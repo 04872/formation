@@ -88,8 +88,10 @@ class MultiRobotSimulatorTest(unittest.TestCase):
         self.assertTrue(all(len(step_predictions) == 2 for step_predictions in trace.prediction_history))
         self.assertEqual(first_predictions[0].metadata["neighbor_robot_indices"], [1])
         self.assertEqual(first_predictions[1].metadata["neighbor_robot_indices"], [0])
-        self.assertTrue(all(value == 0.0 for value in first_predictions[0].obstacle_slacks))
-        self.assertTrue(all(value == 0.0 for value in first_predictions[1].obstacle_slacks))
+        for prediction in first_predictions:
+            self.assertIn(prediction.metadata["solver_status"], {"Solve_Succeeded", "Solved_To_Acceptable_Level"})
+            self.assertEqual(len(prediction.obstacle_slacks), self.config.horizon_steps + 1)
+            self.assertTrue(all(-1e-7 <= value <= 1e-3 for value in prediction.obstacle_slacks))
         self.assertTrue(all(len(step) == 1 for step in first_predictions[0].neighbor_slacks))
         self.assertTrue(all(len(step) == 1 for step in first_predictions[1].neighbor_slacks))
         self.assertEqual(trace.metadata["formation_name"], controller_reference.formation_name)
@@ -105,10 +107,6 @@ class MultiRobotSimulatorTest(unittest.TestCase):
         self.assertEqual(len(trace_summary(trace)["preview_ref_history"]), 0)
         self.assertGreaterEqual(first_predictions[0].metadata["objective"], 0.0)
         self.assertGreaterEqual(first_predictions[1].metadata["objective"], 0.0)
-        self.assertTrue(first_predictions[0].metadata["solver_status"])
-        self.assertTrue(first_predictions[1].metadata["solver_status"])
-        self.assertIn("solver_status", first_predictions[0].metadata)
-        self.assertIn("solver_status", first_predictions[1].metadata)
 
     def test_simulate_full_path_tracks_to_goal(self) -> None:
         robot_radius = 0.09

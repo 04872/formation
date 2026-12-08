@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import unittest
+from unittest.mock import patch
+
+import numpy as np
 
 from formation import (
     ControlCommand,
@@ -12,6 +15,8 @@ from formation import (
     RightAngleCorridorConfig,
     RobotState,
 )
+from formation.maps.distance_field import compute_distance_field
+from formation.types import MapData, RobotPrediction, RobotReferenceSample, RobotReferenceTrajectory
 
 
 class DistributedFormationMPCTest(unittest.TestCase):
@@ -29,6 +34,56 @@ class DistributedFormationMPCTest(unittest.TestCase):
         self.controller = DistributedFormationMPC(self.config)
         from formation.control.controller_reference import ControllerReferenceBuilder
         self.reference_builder = ControllerReferenceBuilder(self.config)
+
+    def _wall_map(self):
+        resolution = 0.05
+        occupancy = np.zeros((80, 80), dtype=bool)
+        occupancy[:, 50:] = True
+        return MapData(name="wall", resolution=resolution, width_m=4, height_m=4,
+                       origin_xy=(-2, -2), occupancy=occupancy,
+                       inflated_occupancy=occupancy.copy(),
+                       distance_field=compute_distance_field(occupancy, resolution),
+                       start_xy=(0, 0), goal_xy=(0, 1))
+
+    def test_obstacle_slack_and_failure_command_filter(self):
+        wall = self._wall_map()
+        state = RobotState(x=0.31, y=0, yaw=0)
+        samples = [RobotReferenceSample(position_xy=(0.31, 0), yaw=0, v_ref=0,
+                                        omega_ref=0, alpha=0, t=k * self.config.dt)
+                   for k in range(self.config.horizon_steps + 1)]
+        reference = RobotReferenceTrajectory(robot_index=0, samples=samples)
+        _, prediction = self.controller.solve_robot(state, reference, [], wall)
+        self.assertNotEqual(prediction.metadata["solver_status"], "fallback_open_loop")
+        self.assertGreater(max(prediction.obstacle_slacks), 1e-3)
+        self.assertLessEqual(max(prediction.obstacle_slacks), self.config.safety_margin + 1e-6)
+
+        moving = [RobotReferenceSample(position_xy=(0.31 + 0.12*k, 0), yaw=0, v_ref=0.6,
+                                       omega_ref=0, alpha=0, t=k * self.config.dt)
+                  for k in range(self.config.horizon_steps + 1)]
+        solver = self.controller._get_solver(wall, 0, 0)
+        with patch.object(solver.opti, "solve", side_effect=RuntimeError("injected failure")):
+            command, failed = self.controller.solve_robot(
+                state, RobotReferenceTrajectory(robot_index=0, samples=moving), [], wall)
+        self.assertEqual(failed.metadata["solver_status"], "fallback_open_loop")
+        self.assertTrue(np.isnan(failed.obstacle_slacks).all())
+        self.assertLess(command.v, 0.6)
+        from formation.control.mpc_controller import _clearance_lower_bound
+        for t in np.linspace(0, 1, 101):
+            point = (state.x + t * self.config.dt * command.v, state.y)
+            self.assertGreaterEqual(_clearance_lower_bound(wall, point), self.config.robot_radius - 1e-6)
+
+    def test_joint_filter_checks_continuous_relative_motion(self):
+        wall = self._wall_map()
+        states = [RobotState(-0.2, 0, 0), RobotState(0.2, 0, np.pi), RobotState(-1, 1, 0)]
+        commands = [ControlCommand(0.6, 0)] * 3
+        predictions = [RobotPrediction(i, [s.position_xy], [s.yaw], commands=[c])
+                       for i, (s, c) in enumerate(zip(states, commands))]
+        filtered = self.controller._filter_commands(states, commands, predictions, wall)
+        self.assertEqual(filtered[2].v, commands[2].v)
+        for t in np.linspace(0, 1, 101):
+            x0 = states[0].x + t * self.config.dt * filtered[0].v
+            x1 = states[1].x - t * self.config.dt * filtered[1].v
+            self.assertGreaterEqual(x1 - x0, 2 * self.config.robot_radius - 1e-6)
 
     def _build_reference(self):
         guide = FormationGuide(
@@ -68,7 +123,7 @@ class DistributedFormationMPCTest(unittest.TestCase):
         self.assertLess(abs(command.v - own_reference.samples[0].v_ref), 0.50)
         self.assertLess(abs(command.omega), 0.50)
         self.assertEqual(prediction.sample_count, self.config.horizon_steps + 1)
-        self.assertTrue(all(value == 0.0 for value in prediction.obstacle_slacks))
+        self.assertTrue(all(-1e-6 <= value < 1e-3 for value in prediction.obstacle_slacks))
         self.assertEqual(prediction.metadata["neighbor_robot_indices"], [1])
         self.assertIn("solver_status", prediction.metadata)
         self.assertGreaterEqual(prediction.metadata["objective"], 0.0)
@@ -119,7 +174,7 @@ class DistributedFormationMPCTest(unittest.TestCase):
         )
 
         self.assertEqual(prediction.metadata["neighbor_robot_indices"], [1])
-        self.assertTrue(all(value == 0.0 for value in prediction.obstacle_slacks))
+        self.assertTrue(all(-1e-6 <= value < 1e-3 for value in prediction.obstacle_slacks))
         self.assertEqual(len(prediction.neighbor_slacks), self.config.horizon_steps)
         self.assertTrue(all(len(step) == 1 for step in prediction.neighbor_slacks))
 
