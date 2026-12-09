@@ -18,9 +18,14 @@ TOLERANCES = (.10,.23)
 NATIVE = ('native20','swarm20','scmp')
 
 
-def specs(space):
+ASYM = ('asym_action', 'asym_vertex')
+
+
+def specs(space, *, include_asym=False):
     native = ('native20','swarm20') if space == 'line' else ('scmp',)
     hard = ('A','B','C','D','full') if space == 'line' else ('full',)
+    if include_asym and space == 'line':
+        hard += ASYM
     return [(m,None) for m in native] + list(product(hard,TOLERANCES))
 
 
@@ -40,6 +45,12 @@ def run(case,space,method,epsilon,lat,setup,budget):
             if method in ('native20','swarm20','A','B'):
                 status,paths,T,stats=solve_maif(method,lat,case['template'],ss,gg,epsilon or .10,
                                                 LINE_RADIUS,deadline)
+            elif method in ASYM:
+                from formation.bary_prune.affine_asym import AffineAsymCBS
+                solver=AffineAsymCBS(lat,case['template'],ss,gg,epsilon,LINE_RADIUS,deadline,
+                                     anchor_vertices=method=='asym_vertex')
+                status,paths,T=solver.solve()
+                stats=solver.s
             else:
                 solver=EBCCBS(lat,case['template'],ss,gg,epsilon,LINE_RADIUS,deadline,
                               polyline=True,three=method=='full',grouped=method!='C',affine_mc=False)
@@ -71,7 +82,7 @@ def task(block):
     os.sched_setaffinity(0,{core})
     last_map, lat, setup = None, None, None
     for index, case in rows:
-        variants=[s for s in specs(space) if s[0] in methods]
+        variants=[s for s in specs(space, include_asym=True) if s[0] in methods]
         shift=index%len(variants)
         for method,eps in variants[shift:]+variants[:shift]:
             dest=out/'raw'/f"{case['id']}__{space}__{method}__{tag(eps)}.json"
@@ -95,7 +106,7 @@ def run_limited(jobs, max_active):
     # A lane owns one physical core and never has two simultaneous cases.
     queues = {}
     for out, space, methods, budget, core, rows in jobs:
-        variants = [(m,e) for m,e in specs(space) if m in methods]
+        variants = [(m,e) for m,e in specs(space, include_asym=True) if m in methods]
         todo = deque((i,c) for i,c in rows if any(
             not (out/'raw'/f"{c['id']}__{space}__{m}__{tag(e)}.json").exists() for m,e in variants))
         queues[core] = ((out,space,methods,budget,core),todo)
@@ -131,6 +142,8 @@ def main():
     cores=physical_cores()[args.core_offset:args.core_offset+args.jobs]
     rows=[(i,c) for i,c in enumerate(cases) if args.maps is None or c['map_id'] in args.maps]
     methods=args.methods or [s[0] for s in specs(args.space)]
+    if set(methods) - {m for m,_ in specs(args.space, include_asym=True)}:
+        p.error('unsupported method for this motion space')
     jobs=[(args.out,args.space,methods,args.budget,core,rows[j::len(cores)])
           for j,core in enumerate(cores)]
     if args.max_active is not None:
