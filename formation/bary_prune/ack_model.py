@@ -120,8 +120,8 @@ def obstacle_clear(m, bounds, circles, boxes, car=Vehicle(), clock=lambda: None)
 
 
 class AckChecker:
-    def __init__(self, template, epsilon, car=Vehicle(), clock=lambda: None):
-        self.affine=CurveChecker(template, epsilon, 0.)
+    def __init__(self, template, epsilon, car=Vehicle(), clock=lambda: None, *, point_dual=True):
+        self.affine=CurveChecker(template, epsilon, 0., point_dual=point_dual)
         self.car=car
         self.clock=clock
 
@@ -225,7 +225,7 @@ def validate_trajectories(case, lattice, trajectories, epsilon, deadline=float('
     return True, 'ok'
 
 
-def solve_ours(case, epsilon, deadline, lattice=None, *, max_T=None):
+def solve_ours(case, epsilon, deadline, lattice=None, *, max_T=None, point_dual=True):
     """Run EBC with rectangle body constraints on the common primitive graph."""
     from time import perf_counter
     from .ebc_cbs import EBCCBS
@@ -237,8 +237,9 @@ def solve_ours(case, epsilon, deadline, lattice=None, *, max_T=None):
         class AckEBCCBS(EBCCBS):
             def __init__(self):
                 super().__init__(lattice,case['template'],starts,goals,epsilon,0.,deadline,
-                                 polyline=False,three=True,grouped=True,affine_mc=False)
-                self.checker=AckChecker(case['template'],epsilon,clock=self.clock)
+                                 polyline=False,three=True,grouped=True,affine_mc=False,
+                                 point_dual=point_dual)
+                self.checker=AckChecker(case['template'],epsilon,clock=self.clock,point_dual=point_dual)
             def _contact(self,a,b):
                 key=(min(a,b),max(a,b))
                 if key not in self._pairs:

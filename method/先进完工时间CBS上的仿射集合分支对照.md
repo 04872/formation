@@ -70,3 +70,48 @@ OPENBLAS_NUM_THREADS=1 ../env-rebuilt/bin/python -m scripts.diagnostics.check_eb
 ```
 
 [检出、编译和运行论文作者程序的命令](../scripts/diagnostics/check_ebc_reference.py) · [逐次指标](../results/ebc_cbs/runs.csv) · [压缩原始记录，含成功路径和实例参数](../results/ebc_cbs/raw.jsonl.gz) · [分组汇总](../results/ebc_cbs/summary.csv) · [同解任务配对](../results/ebc_cbs/paired.csv)
+
+## 用整队点态对偶补充四点集合分支
+
+当前 CT 节点的独立路径在时刻 \(t\) 给出一组确定的成员位置 \(p_i\)。先沿用四点投影检查。对多于四个成员的编队，当前实现最多先试 35 个四元组。如果没有四点见证，且最小二乘拟合未能确认可行，原碰撞与仿射检查器已经会求解一次整队点态 SOCP，计算最小最大成员误差。过去检查器确认超差后丢弃对偶证据，对全部成员分别禁止当前一个位置或运动基元。
+
+新分支取同一次求解返回的二维向量 \(y_i\)，投影至仿射约束的零空间，定向并归一化，使 \(\sum_i y_i=0\)、\(\sum_i y_i r_i^\top=0\)、\(\sum_i\|y_i\|=1\)。任取共同仿射构型，满足容差的位置都服从 \(\sum_i y_i^\top p_i\le\varepsilon\)。因此可对参与成员沿各自的 \(y_i\) 为候选位置打分，沿用原极大集合扩张规则。只要
+
+\[
+\sum_i\min_{p\in B_i} y_i^\top(p-o)>\varepsilon+10^{-9},
+\]
+
+禁集的笛卡尔积中每个位置组合都违反仿射容差。公共原点 \(o\) 用于减小浮点抵消。每个子节点要求一个参与成员离开自己的禁集，所有可行解至少属于一个子节点。折线端点约束该层位置，曲线运动按冲突时刻在基元上的位置生成基元禁集。数值上很小的对偶行只有在其余行重新投影、归一化并仍给出严格超差证据时才省略。当前组合的分差不足以扩张时，保留原单点分支。整个步骤只用单个时刻，不调用跨时间窗优化。
+
+### 八车记录的逐项核验
+
+重放折线任务 `m28_n8_q1` 的已保存子节点，时间界 15、第 14 层，容差 0.23 m。另行枚举全部 70 个四元组，其最大拟合误差为 0.225347 m，整队误差为 0.230826 m。旧规则为八个成员各禁止一个位置。新规则对编号从零开始的成员 0、3、4、6、7 分别禁止 2、2、3、1、1 个位置。逐一独立拟合这 12 个五成员组合，最小误差的数值下界为 0.2308264035 m。其余三车任取位置也无法修复这些组合。两种规则在冲突检测时各解一次 SOCP，生成分支时均为零次。[重放结果](../results/formation_point_dual/replay.json)
+
+### 从起终点开始的八车对照
+
+每个任务的两组使用同一地图、车辆、运动图、搜索顺序、0.23 m 容差和 90 s 预算。折线对照使用 D（集合分支），关闭三点判据，以单独测量分支变化。Ackermann 对照使用 full，两组均开启三点判据。原方法名保留原语义，后缀 `_dual` 开启补充分支。耗时含建图。选取了此前已解且有搜索开销的任务，并加入上述超时任务，因而这组对照用于验证机制，不能估计全部地图上的提速率。
+
+| 空间与任务 | 完工步数（两组） | 原 / 新耗时（s） | 原 / 新 CT 展开 | 新对偶分支次数 |
+|---|---:|---:|---:|---:|
+| 折线 m02_n8_q0 | 13 | 4.03 / 0.64 | 8,503 / 829 | 63 |
+| 折线 m04_n8_q0 | 16 | 5.19 / 2.39 | 9,208 / 3,860 | 250 |
+| 折线 m12_n8_q0 | 14 | 12.12 / 1.32 | 27,576 / 2,336 | 142 |
+| 折线 m13_n8_q0 | 14 | 2.22 / 1.01 | 4,369 / 1,659 | 90 |
+| Ackermann m04_n8_q1 | 9 | 0.88 / 0.87 | 172 / 172 | 1 |
+| Ackermann m15_n8_q0 | 10 | 14.23 / 9.30 | 10,607 / 6,041 | 249 |
+| 折线 m28_n8_q1 | 两组超时 | 90.68 / 90.67 | 120,427 / 117,660 | 6,672 |
+
+六个共同解出任务的 12 条返回路径均通过独立的安全、完工步数和全程仿射容差审计。最难的 m28_n8_q1 上，6,672 次对偶分支中有 6,532 次扩大了至少一个成员的禁集，仍未在预算内找到整队路径。限时中断时的展开数只表示截至中断的工作量。触发计数仅说明前置的四点检查未提供见证，只有上述固定记录额外核验了全部四元组。[完整规划记录](../results/formation_point_dual/raw/) · [独立路径审计](../results/formation_point_dual/audit/)
+
+复现时使用同一份已归档任务清单。固定节点重放另外读取原实验的 `paired_parent_e023.jsonl`。
+
+```bash
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
+out=results/formation_point_dual
+mkdir -p "$out"
+cp results/formation_cbs_comparison/cases.json "$out/cases.json"
+../env-rebuilt/bin/python -m scripts.diagnostics.replay_point_dual > "$out/replay.json"
+../env-rebuilt/bin/python -m scripts.experiments.formation_cbs_comparison --out "$out" --space line --methods D D_dual --epsilon .23 --case-ids m02_n8_q0 m04_n8_q0 m12_n8_q0 m13_n8_q0 m28_n8_q1 --budget 90 --jobs 5
+../env-rebuilt/bin/python -m scripts.experiments.formation_cbs_comparison --out "$out" --space ack --methods full full_dual --epsilon .23 --case-ids m04_n8_q1 m15_n8_q0 --budget 90 --jobs 2 --core-offset 5
+../env-rebuilt/bin/python -m scripts.diagnostics.audit_returned_formation_paths --root "$out"
+```

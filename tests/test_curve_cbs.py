@@ -85,3 +85,38 @@ def test_interior_affine_projection_preserves_safe_same_endpoint_action():
     safe_paths = ((1,), (2,), (3,), (4,))
     assert solver.checker.check([motions[p[0]] for p in safe_paths]) is None
     assert any((1, -1, safe_paths[i][0]) not in forbidden for i, forbidden in bans)
+
+
+def test_high_order_interior_split_preserves_waits_with_same_endpoints():
+    from formation.bary_prune.ebc_cbs import EBCCBS
+
+    # The midpoint reproduces the archived eight-car geometry at layer 14.
+    xy = np.array([(5, 1.5), (5, 2.5), (6, 2), (6, 3), (7, 1.5),
+                   (7, 2.5), (8, 2), (8, 3)])
+    offsets = np.zeros_like(xy)
+    offsets[6, 0] = offsets[7, 1] = -.5
+    yaws = np.arctan2(-offsets[:, 0], offsets[:, 1])
+    nodes = np.column_stack((xy, yaws))
+    motions = []
+    for i, (x, y, yaw) in enumerate(nodes):
+        speed = math.pi * np.linalg.norm(offsets[i])
+        motions.extend((Primitive(i, i, speed, 2*math.pi, x, y, yaw, 1),
+                        Primitive(i, i, 0, 0, x, y, yaw, 1)))
+    edges = [[2*i, 2*i+1] for i in range(8)]
+    waits = tuple(range(1, 16, 2))
+    lat = Lattice(nodes, motions, edges, edges, waits, {}, 1.)
+    solver = EBCCBS(lat, xy-xy.mean(axis=0), range(8), range(8), .23, .1,
+                    perf_counter()+10, polyline=False, grouped=True)
+    paths = tuple((2*i,) for i in range(8))
+    cf = solver._check(tuple(p[0] for p in paths))
+    assert 0 < cf.time < 1 and cf.dual is not None
+    assert np.linalg.matrix_rank(cf.dual, tol=1e-7) == 2
+    np.testing.assert_allclose(solver.checker.design.T @ cf.dual, 0., atol=1e-12)
+    np.testing.assert_allclose(np.linalg.norm(cf.dual, axis=1).sum(), 1.)
+    count = solver.checker.cone_solves
+    bans = solver._affine_split((frozenset(),)*8, paths, 1, 1, cf)
+    assert solver.checker.cone_solves == count
+    assert solver.s['point_dual_enlarged_splits'] == 1
+    assert all((1, -1, paths[i][0]) in side for i, side in bans)
+    assert solver._check(waits) is None
+    assert any((1, -1, waits[i]) not in side for i, side in bans)

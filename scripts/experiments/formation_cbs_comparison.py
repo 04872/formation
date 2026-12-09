@@ -25,7 +25,9 @@ def specs(space, *, include_asym=False):
     native = ('native20','swarm20') if space == 'line' else ('scmp',)
     hard = ('A','B','C','D','full') if space == 'line' else ('full',)
     if include_asym and space == 'line':
-        hard += ASYM
+        hard += ASYM + ('D_dual',)
+    if include_asym:
+        hard += ('full_dual',)
     return [(m,None) for m in native] + list(product(hard,TOLERANCES))
 
 
@@ -53,14 +55,15 @@ def run(case,space,method,epsilon,lat,setup,budget):
                 stats=solver.s
             else:
                 solver=EBCCBS(lat,case['template'],ss,gg,epsilon,LINE_RADIUS,deadline,
-                              polyline=True,three=method=='full',grouped=method!='C',affine_mc=False)
+                              polyline=True,three=method in ('full','full_dual'),grouped=method!='C',
+                              affine_mc=False,point_dual=method in ('D_dual','full_dual'))
                 status,paths,T=solver.solve()
                 stats=solver.s
         elif method=='scmp':
             ss,gg = [case_nodes(lat,case[key]) for key in ('starts','goals')]
             status,paths,T,stats=solve_scmp(lat,case['template'],ss,gg,deadline)
         else:
-            res=solve_ours(case,epsilon,deadline,lattice=lat)
+            res=solve_ours(case,epsilon,deadline,lattice=lat,point_dual=method=='full_dual')
             status,paths,T,stats=res['status'],res['trajectories'],res['makespan'],res['metrics']
     except NumericalAmbiguity as exc:
         status,stats='numerically_unresolved',{'reason':str(exc)}
@@ -78,11 +81,10 @@ def run(case,space,method,epsilon,lat,setup,budget):
 
 def task(block):
     from formation.bary_prune.ack_model import build_ack_lattice
-    out,space,methods,budget,core,rows = block
+    out,space,variants,budget,core,rows = block
     os.sched_setaffinity(0,{core})
     last_map, lat, setup = None, None, None
     for index, case in rows:
-        variants=[s for s in specs(space, include_asym=True) if s[0] in methods]
         shift=index%len(variants)
         for method,eps in variants[shift:]+variants[:shift]:
             dest=out/'raw'/f"{case['id']}__{space}__{method}__{tag(eps)}.json"
@@ -105,11 +107,10 @@ def run_limited(jobs, max_active):
     # One case per dispatch so a difficult lane does not leave other cores idle.
     # A lane owns one physical core and never has two simultaneous cases.
     queues = {}
-    for out, space, methods, budget, core, rows in jobs:
-        variants = [(m,e) for m,e in specs(space, include_asym=True) if m in methods]
+    for out, space, variants, budget, core, rows in jobs:
         todo = deque((i,c) for i,c in rows if any(
             not (out/'raw'/f"{c['id']}__{space}__{m}__{tag(e)}.json").exists() for m,e in variants))
-        queues[core] = ((out,space,methods,budget,core),todo)
+        queues[core] = ((out,space,variants,budget,core),todo)
     running = {}
     with ProcessPoolExecutor(max_active) as pool:
         while True:
@@ -136,15 +137,20 @@ def main():
     p.add_argument('--max-active',type=int,help='maximum concurrent CPU lanes; keeps each case on its assigned core')
     p.add_argument('--core-offset',type=int,default=0)
     p.add_argument('--maps',nargs='+')
+    p.add_argument('--case-ids', nargs='+')
+    p.add_argument('--epsilon', type=float, choices=TOLERANCES)
     args=p.parse_args()
     cases=json.loads((args.out/'cases.json').read_text())
     (args.out/'raw').mkdir(exist_ok=True)
     cores=physical_cores()[args.core_offset:args.core_offset+args.jobs]
-    rows=[(i,c) for i,c in enumerate(cases) if args.maps is None or c['map_id'] in args.maps]
+    rows=[(i,c) for i,c in enumerate(cases) if (args.maps is None or c['map_id'] in args.maps)
+          and (args.case_ids is None or c['id'] in args.case_ids)]
     methods=args.methods or [s[0] for s in specs(args.space)]
     if set(methods) - {m for m,_ in specs(args.space, include_asym=True)}:
         p.error('unsupported method for this motion space')
-    jobs=[(args.out,args.space,methods,args.budget,core,rows[j::len(cores)])
+    variants=[(m,e) for m,e in specs(args.space, include_asym=True) if m in methods
+              and (e is None or args.epsilon is None or e==args.epsilon)]
+    jobs=[(args.out,args.space,variants,args.budget,core,rows[j::len(cores)])
           for j,core in enumerate(cores)]
     if args.max_active is not None:
         run_limited(jobs, min(args.max_active, len(jobs)))

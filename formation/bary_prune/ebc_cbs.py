@@ -17,15 +17,18 @@ from .search import NumericalAmbiguity
 
 class EBCCBS(CurveCBS):
     def __init__(self, lattice, template, starts, goals, epsilon, radius, deadline, *,
-                 polyline=True, three=False, grouped=False, affine_mc=False, mapf=False):
+                 polyline=True, three=False, grouped=False, affine_mc=False, mapf=False,
+                 point_dual=True):
         self.lattice = lattice
         self.starts, self.goals = tuple(starts), tuple(goals)
         self.epsilon, self.radius, self.deadline = epsilon, radius, deadline
         self.polyline, self.three, self.grouped = polyline, three, grouped
         self.affine_mc, self.mapf = affine_mc, mapf
+        self.point_dual = point_dual
         self.s = Counter()
         self.reverse = [reverse_distances(lattice, g) for g in goals]
-        self.checker = None if mapf else CurveChecker(template, epsilon, radius)
+        self.checker = None if mapf else CurveChecker(template, epsilon, radius,
+                                                     point_dual=grouped and point_dual)
         self.basis = certificate.prepare(template) if three else None
         self.xy, self.xy_id = np.unique(lattice.nodes[:, :2], axis=0, return_inverse=True)
         self._reach, self._decisions, self._positions = {}, {}, {}
@@ -171,22 +174,29 @@ class EBCCBS(CurveCBS):
         else:
             keys = actions
         bans = [(i, frozenset({(k, -1, key)})) for i, key in zip(agents, keys)]
-        if self.grouped and conflict.weights is not None and conflict.direction is not None:
+        split_agents = conflict.split_agents(self.point_dual) if self.grouped else ()
+        if split_agents:
             choices, scores, current = [], [], []
             origin = lat.primitives[actions[0]].pose(conflict.time)[:2]
             for i, key in zip(agents, keys):
+                if i not in split_agents:
+                    continue
                 ids = np.array(self.layers(i, constraints[i], bound)[0 if vertex else 1][k], dtype=int)
                 xy = lat.nodes[ids, :2] if vertex else np.array(
                     [lat.primitives[j].pose(conflict.time)[:2] for j in ids])
-                vals = conflict.weights[i] * ((xy-origin) @ conflict.direction)
+                vals = conflict.scores(i, xy-origin)
                 choices.append(ids)
                 scores.append(vals)
                 current.append(vals[np.flatnonzero(ids == key)[0]])
             threshold = self.epsilon + 1e-9
             if sum(current) > threshold:
-                bans = _make_bans(agents, choices, scores, current, threshold, k,
+                bans = _make_bans(split_agents, choices, scores, current, threshold, k,
                                   'original', self.clock)
-                self.s['affine_enlarged_splits'] += int(any(len(s)>1 for _, s in bans))
+                enlarged = int(any(len(s)>1 for _, s in bans))
+                self.s['affine_enlarged_splits'] += enlarged
+                if conflict.dual is not None:
+                    self.s['point_dual_splits'] += 1
+                    self.s['point_dual_enlarged_splits'] += enlarged
         if vertex:
             # Ban all ways of reaching the vertex, also at future, larger CT bounds.
             return [(i, frozenset((k, -1, p) for _, _, v in side for p in lat.incoming[v]))

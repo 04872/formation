@@ -14,7 +14,8 @@ from .search import NumericalAmbiguity
 
 
 class CurveCBS:
-    def __init__(self, lattice, template, starts, goals, epsilon, radius, deadline, grouped=True):
+    def __init__(self, lattice, template, starts, goals, epsilon, radius, deadline, grouped=True,
+                 *, point_dual=True):
         self.lattice = lattice
         self.template = np.asarray(template, dtype=float)
         self.starts = tuple(map(int, starts))
@@ -22,7 +23,8 @@ class CurveCBS:
         self.epsilon = float(epsilon)
         self.deadline = deadline
         self.grouped = grouped
-        self.checker = CurveChecker(self.template, epsilon, radius)
+        self.point_dual = point_dual
+        self.checker = CurveChecker(self.template, epsilon, radius, point_dual=grouped and point_dual)
         self.s = Counter()
         self.reverse = [self._distances(g) for g in self.goals]
         self.basis = certificate.prepare(self.template)
@@ -136,10 +138,9 @@ class CurveCBS:
     def split(self, constraints, paths, T, k, conflict):
         agents = tuple(map(int, conflict.agents))
         fallback = [(i, frozenset({(k, -1, paths[i][k-1])})) for i in agents]
-        if not self.grouped or conflict.weights is None or conflict.direction is None:
+        agents = conflict.split_agents(self.point_dual) if self.grouped else ()
+        if not agents:
             return fallback
-        weights = np.asarray(conflict.weights)
-        direction = np.asarray(conflict.direction)
         lat = self.lattice
         ids, scores, current = [], [], []
         origin = lat.primitives[paths[agents[0]][k-1]].pose(conflict.time)[:2]
@@ -149,7 +150,7 @@ class CurveCBS:
             if not len(choices):
                 return fallback
             points = np.asarray([lat.primitives[j].pose(conflict.time)[:2] for j in choices])
-            vals = weights[i] * ((points - origin) @ direction)
+            vals = conflict.scores(i, points - origin)
             here = np.flatnonzero(choices == paths[i][k-1])
             if not len(here):
                 return fallback
@@ -164,6 +165,9 @@ class CurveCBS:
             return fallback
         self.s['certificate_splits'] += 1
         grouped = any(len(b) > 1 for _, b in result)
+        if conflict.dual is not None:
+            self.s['point_dual_splits'] += 1
+            self.s['point_dual_enlarged_splits'] += int(grouped)
         self.s['grouped_splits'] += int(grouped)
         dt = lat.primitives[paths[agents[0]][k-1]].dt
         if grouped and 1e-10 < conflict.time < dt - 1e-10:

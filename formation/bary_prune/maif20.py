@@ -310,7 +310,7 @@ def solve_maif(method, lat, template, starts, goals, epsilon, radius, deadline):
         if method == 'swarm20':
             return _swarm(lat, template, starts, goals, epsilon, radius, deadline)
         solver = CBSM(lat, template, starts, goals, epsilon, radius, deadline,
-                      polyline=True, hard=method in ('A', 'B'), grouped=method == 'B')
+                      polyline=True, hard=method in ('A', 'B'), grouped=method == 'B', point_dual=False)
         status, paths, horizon = solver.solve()
         return status, paths, horizon, solver.s
     except TimeoutError:

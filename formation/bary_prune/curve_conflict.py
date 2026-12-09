@@ -20,16 +20,30 @@ class Conflict:
     agents: tuple
     weights: np.ndarray | None = None
     direction: np.ndarray | None = None
+    dual: np.ndarray | None = None
+
+    def split_agents(self, point_dual):
+        if self.weights is not None and self.direction is not None:
+            return self.agents
+        if point_dual and self.dual is not None:
+            return tuple(map(int, np.flatnonzero(self.dual.any(axis=1))))
+        return ()
+
+    def scores(self, agent, offsets):
+        if self.weights is not None:
+            return self.weights[agent] * (offsets @ self.direction)
+        return offsets @ self.dual[agent]
 
 
 class CurveChecker:
-    def __init__(self, template, epsilon, radius):
+    def __init__(self, template, epsilon, radius, *, point_dual=True):
         self.design = np.column_stack((np.ones(len(template)), np.asarray(template, float)))
         self.n = len(template)
         if np.linalg.matrix_rank(self.design) != 3:
             raise ValueError('template must span the affine plane')
         self.epsilon = float(epsilon)
         self.radius = float(radius)
+        self.point_dual = point_dual
         self.projector = np.eye(self.n) - self.design @ np.linalg.pinv(self.design)
         self.weights = None
         self.circuits = []
@@ -80,10 +94,25 @@ class CurveChecker:
         scale = np.linalg.norm(dual, axis=1).sum()
         lower = abs(np.sum(dual * centered)) / scale if scale > 1e-15 else 0.
         if lower > self.epsilon + self.tol:
+            dual *= np.sign(np.sum(dual * centered)) / scale
             return None, None, dual
         if err <= self.epsilon - self.tol:
             return coeff, err, None
         raise NumericalAmbiguity('affine feasibility lies within numerical tolerance')
+
+    def _split_dual(self, dual, centered):
+        # Solver roundoff can give uninvolved members tiny nonzero weights.
+        # Removing a row changes equilibrium, so certify the reduced witness anew.
+        keep = np.linalg.norm(dual, axis=1) > 1e-8
+        if not keep.all() and keep.any():
+            design = self.design[keep]
+            rows = dual[keep] - design @ (np.linalg.pinv(design) @ dual[keep])
+            scale = np.linalg.norm(rows, axis=1).sum()
+            if scale > 1e-15 and np.sum(rows * centered[keep]) > scale * (self.epsilon + 1e-9):
+                reduced = np.zeros_like(dual)
+                reduced[keep] = rows / scale
+                return reduced
+        return dual
 
     def check(self, motions, *, include_pairs=True):
         motions = tuple(motions)
@@ -133,7 +162,8 @@ class CurveChecker:
                         return Conflict('affine', t, ids, weights.copy(), delta / residual)
                 _, fit, dual = self._fit(xy)
                 if dual is not None:
-                    return Conflict('affine', t, tuple(range(self.n)))
+                    return Conflict('affine', t, tuple(range(self.n)),
+                                    dual=self._split_dual(dual, centered) if self.point_dual else None)
             cache[t] = xy, fit
             return cache[t]
 
