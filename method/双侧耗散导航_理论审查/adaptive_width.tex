@@ -1,0 +1,102 @@
+% Optional section for main.tex. Insert after the fixed-width theorem
+% and its discussion, before the appendices or bibliography.
+\section{Online Width Selection Without Known Clearances}
+\label{sec:onlinewidth}
+
+Retain the obstacle and target assumptions except for \eqref{eq:width}.
+Assume only that the inflated obstacles are pairwise disjoint and
+$\pg\in\Free$. Use the base gain \eqref{eq:base} or continuous gains
+$D_j\ge D_b(d_j)$ bounded on bounded state sets where $d_j$ is bounded
+away from zero, even if some other distance tends to zero.
+Choose any $\rho_0>0$ within the sensing range. In both modes we require
+distances to all obstacles within the current width, in addition to
+the measurements used by the original feedback.
+
+\emph{One additional switching rule.}
+Initialize $\rho=\rho_0$ and keep it constant during flows.
+Let $z(\p)$ be the second smallest value, counting ties, in the list
+\begin{equation*}
+  d_1(\p),\ldots,d_M(\p),\ \norm{\p-\pg}.
+\end{equation*}
+In $N$ check the following rule only when at least one obstacle
+satisfies \eqref{eq:enter}. In $A$ check it continuously, with priority
+over \eqref{eq:exit}. If $z(\p)\le\rho$, apply the reset
+\begin{equation}\label{eq:onlinewidth}
+  \rho^+=z(\p)/2,\qquad \mathrm{mode}^+=N .
+\end{equation}
+Clear the lock, preserve $(\p,\vct)$, and recheck \eqref{eq:enter}
+using the new width. Otherwise use the original switches.
+No active flow continues with a changed outer boundary.
+Only the two smallest readings within $\rho$ need to be retained.
+If fewer than two are available including the goal, the reset is
+inactive. At an ordinary entry the selected obstacle is unique.
+
+\begin{proposition}\label{prop:onlinewidth}
+Under this rule the conclusions on safety, forward completeness,
+goal convergence, and local stability of the physical target in $N$
+hold without any clearance bound supplied to the controller.
+Every active interval ends within one traversal by either a normal
+exit or a width reset. There are finitely many intervals of both kinds.
+\end{proposition}
+
+\begin{IEEEproof}
+For analysis define $r_{\min}=\min_j r_j$ and
+\begin{equation*}
+  b=\min\{r_{\min},\,\min_{i\ne j}\dist(\Obs_i,\Obs_j)\}>0,
+\end{equation*}
+omitting the pairwise term for one obstacle. The two objects
+realizing the smallest two readings are separated by at least $b$.
+Their separation is at most $2z$ by the triangle inequality. Thus
+each reset satisfies
+\begin{equation*}
+  b/4\le \rho^+=z/2\le \rho/2 .
+\end{equation*}
+The reset guard is then strictly false at the unchanged position.
+The number $N_R$ of resets satisfies
+\begin{equation*}
+ N_R\le\max\{0,\lfloor\log_2(4\rho_0/b)\rfloor\}.
+\end{equation*}
+In particular, the width stays positive. No reset is required in $N$
+merely because the robot passes a narrow gap.
+
+On an active flow the original two radial estimates and speed bound
+apply to the locked obstacle $j$. Since $d_j<\rho$ and $z>\rho$,
+every other obstacle stays farther than $\rho$ until a reset or exit.
+At a reset all distances remain positive. The nominal safety argument
+uses only pairwise separation and the gain condition.
+
+At entry the contained disk still gives $B\ge k_pa r_{\min}>0$.
+If neither event occurs earlier, the tangential comparison in
+\eqref{eq:nu} brings the projection to $\cv^*$ in finite time.
+If $r_j\le\rho$, then $\norm{\p-\pg}=|r_j-d_j|<\rho$ there,
+so $z\le\rho$ and a reset must already have occurred.
+If $r_j>\rho$, the original estimate \eqref{eq:reachable} gives a
+normal exit no later than this point unless a reset takes priority.
+At a normal exit the support test excludes immediate reentry for $j$
+and $z>\rho$ excludes all other candidates.
+
+Each normal exit lowers the entry energy by at least $k_pa r_{\min}/4$.
+An interrupted interval need not do so. For an explicit bound let
+\begin{equation*}
+ U_{\max}=\max_{\p:\,\min_j d_j(\p)\le\rho_0} U(\p),
+\end{equation*}
+where the maximum is over the closed obstacle neighborhoods in
+$\mathbb R^2$, a compact set. During an active interval,
+$T\le B/2\le U_{\rm in}/2$. Consequently even an interrupted
+interval increases energy relative to entry by at most $U_{\max}$.
+Summing over any completed prefix of intervals gives
+\begin{equation*}
+ N_{\rm normal}\le
+ \frac{4[V(0)+N_R U_{\max}]}{k_pa r_{\min}},
+ \qquad N_{\rm interrupted}\le N_R .
+\end{equation*}
+All constants involving the unknown environment are for analysis only.
+The finite switch count and flow continuation give completeness.
+On the final nominal flow, the original boundary accumulation argument
+forces an entry or reset at any putative boundary limit, since the
+remaining width is positive and the entry speed threshold is bounded
+away from zero. Thus $(\p,\vct)\to(\pg,0)$.
+For $\norm{\p-\pg}<r_{\min}/2$ one has
+$\nv_j^\top(\pg-\cv_j)\ge r_{\min}-2\norm{\p-\pg}>0$
+for every $j$. A small invariant energy sublevel gives local stability.
+\end{IEEEproof}
