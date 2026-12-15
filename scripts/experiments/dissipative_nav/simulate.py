@@ -156,8 +156,16 @@ class Run:
             if event==2:
                 self.toggle(t,y,rs)
                 self.record(t,y,rs,self.command(y,rs,capped))
+                # A mode-dependent arrival condition can become true at exit.
+                if self.arrived(y)>=0:
+                    self.status='arrived'
+                    break
                 solver=None
         self.status=self.status or 'timeout'
+
+    def extra_hold_violation(self, held, dt, travel, start_readings, end_readings):
+        """Optional interior check for a controller-specific moving boundary."""
+        return None
 
     def sampled(self,dt):
         y=np.asarray(self.case.initial,float)
@@ -182,6 +190,13 @@ class Run:
             # needs an interior minimum check. Keep executing the already issued
             # hold to its end; after a violation the next feedback is undefined.
             travel=dt*(hypot(*y[2:4])+.5*dt*hypot(ax,ay))
+            hit = self.extra_hold_violation(held, dt, travel, rs, rr)
+            if hit is not None:
+                at_hit = held(hit)
+                self.record(t+hit,at_hit,self.scene(at_hit),cmd)
+                self.record(t+dt,end,rr,cmd)
+                self.status='moving_boundary_violation'
+                return
             if min(self.safety(rs),self.safety(rr))<=travel:
                 candidates=[(r.index,False) for r,s in zip(rs,rr) if min(r.d,s.d)<=travel]
                 if self.lock and self.method!='no_outer':

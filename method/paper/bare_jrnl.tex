@@ -1,0 +1,423 @@
+%% bare_jrnl.tex
+%% V1.4b
+%% 2015/08/26
+%% by Michael Shell
+%% see http://www.michaelshell.org/
+%% for current contact information.
+%%
+%% This is a skeleton file demonstrating the use of IEEEtran.cls
+%% (requires IEEEtran.cls version 1.8b or later) with an IEEE
+%% journal paper.
+%%
+%% Support sites:
+%% http://www.michaelshell.org/tex/ieeetran/
+%% http://www.ctan.org/pkg/ieeetran
+%% and
+%% http://www.ieee.org/
+
+%%*************************************************************************
+%% Legal Notice:
+%% This code is offered as-is without any warranty either expressed or
+%% implied; without even the implied warranty of MERCHANTABILITY or
+%% FITNESS FOR A PARTICULAR PURPOSE! 
+%% User assumes all risk.
+%% In no event shall the IEEE or any contributor to this code be liable for
+%% any damages or losses, including, but not limited to, incidental,
+%% consequential, or any other damages, resulting from the use or misuse
+%% of any information contained here.
+%%
+%% All comments are the opinions of their respective authors and are not
+%% necessarily endorsed by the IEEE.
+%%
+%% This work is distributed under the LaTeX Project Public License (LPPL)
+%% ( http://www.latex-project.org/ ) version 1.3, and may be freely used,
+%% distributed and modified. A copy of the LPPL, version 1.3, is included
+%% in the base LaTeX documentation of all distributions of LaTeX released
+%% 2003/12/01 or later.
+%% Retain all contribution notices and credits.
+%% ** Modified files should be clearly indicated as such, including  **
+%% ** renaming them and changing author support contact information. **
+%%*************************************************************************
+
+
+%% Condensed method-only manuscript draft based on the original IEEEtran template.
+%% Modified method draft: continuous-width bypass and local energy margins.
+\documentclass[journal]{IEEEtran}
+
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{cite}
+\usepackage{graphicx}
+\interdisplaylinepenalty=2500
+
+\newtheorem{assumption}{Assumption}
+\newtheorem{proposition}{Proposition}
+\newtheorem{lemma}{Lemma}
+\newtheorem{theorem}{Theorem}
+\newtheorem{remark}{Remark}
+
+\newcommand{\R}{\mathbb{R}}
+\newcommand{\p}{\boldsymbol{p}}
+\newcommand{\vct}{\boldsymbol{v}}
+\newcommand{\uvec}{\boldsymbol{u}}
+\newcommand{\pg}{\boldsymbol{p}_g}
+\newcommand{\nv}{\boldsymbol{n}}
+\newcommand{\tv}{\boldsymbol{t}}
+\newcommand{\cv}{\boldsymbol{c}}
+\newcommand{\J}{\boldsymbol{J}}
+\newcommand{\Fv}{\boldsymbol{F}}
+\newcommand{\norm}[1]{\left\lVert #1\right\rVert}
+\newcommand{\pos}[1]{\left[#1\right]_+}
+\newcommand{\dist}{\operatorname{dist}}
+\newcommand{\proj}{\operatorname{proj}}
+\newcommand{\sgn}{\operatorname{sgn}}
+\newcommand{\Bball}{\overline{\mathbb{B}}}
+\newcommand{\Free}{\mathcal{X}}
+\newcommand{\Obs}{\mathcal{O}}
+
+\begin{document}
+
+\title{Reactive Navigation Under Second-Order Dynamics via Bilateral Dissipative Feedback and Local Energy Margins}
+% Replace the placeholder with the authors' information when preparing the full manuscript.
+\author{}
+\maketitle
+
+% Method-only draft. Abstract, introduction, related work, experiments, and conclusion
+% are intentionally omitted. No figure files are required.
+
+\section{Problem Formulation}
+\label{sec:problem}
+Consider a disk-shaped robot of radius $r_b$ and mass $m>0$, with dynamics
+\begin{equation}\label{eq:plant}
+    \dot{\p}=\vct,\qquad m\dot{\vct}=\uvec,
+\end{equation}
+where $\p,\vct,\uvec\in\R^2$ denote position, velocity, and control force. Given a safety clearance $\varepsilon>0$, define $a=r_b+\varepsilon$, the inflated obstacles $\Obs_j=\mathcal Q_j\oplus\Bball_a(0)$, $j=1,\ldots,M$, and the safe workspace $\Free=\R^2\setminus\bigcup_j\Obs_j$. Here $\mathcal Q_j$ are the physical obstacles and $\Bball_a(\boldsymbol{x})$ is the closed disk of radius $a$ centered at $\boldsymbol{x}$.
+
+\begin{assumption}\label{ass:environment}
+The $M\geq1$ physical obstacles are stationary, nonempty, compact, and convex. Their inflated sets are pairwise disjoint and have $C^2$ boundaries. The target satisfies $\pg\in\Free$. The curvature may vanish on parts of a boundary.
+\end{assumption}
+
+Let $d_j=\dist(\p,\Obs_j)$ and $\cv_j=\proj_{\Obs_j}(\p)$. Define
+\begin{equation}\label{eq:geometry}
+\begin{aligned}
+ \nv_j&=(\p-\cv_j)/d_j, & \tv_j&=\J\nv_j,\\
+ v_{n,j}&=\nv_j^\top\vct=\dot d_j, & v_{t,j}&=\tv_j^\top\vct,
+\end{aligned}
+\end{equation}
+where $\J=\left[\begin{smallmatrix}0&-1\\1&0\end{smallmatrix}\right]$ and $[x]_+=\max(0,x)$. The robot measures its state and knows the target. It measures individual clearances and normals for nominal feedback and can identify the selected obstacle throughout a bypass. Convexity gives a unique projection onto each obstacle even when several obstacles are equally close.
+
+Choose $\rho>0$ so that the sensor covers clearances up to $3\rho$ in both modes. The robot also measures normals for entry candidates with $d_j\leq\rho/2$. During a bypass the robot needs the distance and normal of the selected obstacle and the minimum clearance to the remaining obstacles up to range $3\rho$. All distances are measured from the inflated boundaries. The controller requires no lower bound on obstacle separation or target clearance. We seek continuous-time feedback that keeps $\p(t)\in\Free$ and drives $(\p(t),\vct(t))$ to $(\pg,0)$ from every safe position and finite velocity. We assume exact continuous measurements and unsaturated inputs.
+
+\section{Hybrid Dissipative Navigation}
+\label{sec:design}
+\subsection{Nominal Dissipative Feedback}
+The basic feedback is inspired by electromagnetic induction. For a virtual conducting loop of constant resistance $R_e$ and inductance $L_e$, assume a distance-dependent external flux linkage $\Phi(d)$. Faraday's law and the constant-inductance force relation yield
+\begin{equation}\label{eq:circuit}
+\begin{aligned}
+ \mathcal E=-\dot\Phi&=-\Phi'(d)v_n,\\
+ L_e\dot I+R_eI&=\mathcal E,\qquad
+ \Fv_e=I\Phi'(d)\nv.
+\end{aligned}
+\end{equation}
+Neglecting $L_e\dot I$ gives the quasi-steady feedback
+\begin{equation}\label{eq:emforce}
+ \Fv_e=-D(d)v_n\nv,\qquad
+ D(d)=\frac{(\Phi'(d))^2}{R_e}.
+\end{equation}
+It dissipates power $D(d)v_n^2$. To oppose only closing motion, set $e_j=[-v_{n,j}]_+$ and choose
+\begin{equation}\label{eq:base}
+ D_b(d)=K\pos{\frac1d-\frac1{d_0}},
+\end{equation}
+where $K,d_0>0$. This coefficient corresponds to the virtual flux $\Phi(d)=\int_d^{d_0}\sqrt{R_eD_b(s)}\,\mathrm ds$ for $d<d_0$, and zero otherwise. Neither the flux integral nor the electrical state is evaluated online; \eqref{eq:emforce} is a virtual design model, not a uniform approximation of a physical circuit near $d=0$.
+
+When collision-cone information is available, the damping can be enhanced using
+\begin{equation}\label{eq:risk}
+ D_j=D_b(d_j)+K\gamma_j\frac{\ell_j}{d_j}
+        \pos{\frac1{d_j}-\frac1{d_0+\ell_j}},\qquad
+ \ell_j=\frac{e_j^2}{2a_{\mathrm{ref}}},
+\end{equation}
+where $a_{\mathrm{ref}}>0$ is a reference braking acceleration and $\gamma_j\in[0,1]$ is the normalized angular penetration of the velocity into the collision cone. Specifically, for nonzero velocity let $\theta_j$ be its signed angle from $-\nv_j$, and $\alpha_j$ the cone half-width on the corresponding side. Then $\gamma_j=[(\cos\theta_j-\cos\alpha_j)/(1-\cos\alpha_j)]_+$. For disks of inflated radius $R_j$, $\cos\alpha_j=\sqrt{1-R_j^2/(R_j+d_j)^2}$. Set $\gamma_j=0$ when the requisite geometry is unavailable or $\vct=0$. The base law requires measurements out to $d_0$. Any enhancement must preserve continuity of $D_j$ on $\Free\times\R^2$ and satisfy $D_j\geq D_b(d_j)$. For every $\delta>0$, $D_j$ must be bounded on bounded state sets with $d_j\geq\delta$, even as another clearance tends to zero. The enhancement in \eqref{eq:risk} is bounded by $K\norm{\vct}^2/(2a_{\mathrm{ref}}d_j^2)$. With finite sensing, one may taper the enhancement continuously to zero at the sensing limit.
+
+Inspired by gyroscopic and circular-field feedback \cite{chang2003collision,ataka2022magnetic,becker2024circular}, we introduce a workless steering force sharing the braking amplitude. The nominal mode $N$ is
+\begin{equation}\label{eq:normal}
+\begin{aligned}
+ \uvec_N={}&-k_p(\p-\pg)-k_d\vct\\
+ &+\sum_j D_je_j\left(\nv_j-\frac{\sigma_j}{\bar v}\J\vct\right),
+\end{aligned}
+\end{equation}
+where $k_p,k_d,v_*>0$, $\bar v=\max(v_*,\norm{\vct})$, and $\sigma_j=\sgn(v_{t,j})$. We take the Filippov regularization of the entire nominal vector field. Allowing $\sigma_j\in[-1,1]$ at $v_{t,j}=0$ gives an outer bound sufficient for the estimates below, even when several signs are coupled. Define
+\begin{equation}\label{eq:energy}
+ U=\frac{k_p}{2}\norm{\p-\pg}^2,\quad
+ T=\frac m2\norm{\vct}^2,\quad V=T+U.
+\end{equation}
+Since $\J^\top=-\J$,
+\begin{equation}\label{eq:vdot}
+ \dot V=-k_d\norm{\vct}^2-\sum_j D_je_j^2\leq0.
+\end{equation}
+This property, also central to DAF \cite{smaili2025daf}, may prevent goal convergence. If a necessary separating section $\Sigma$ has $\inf_{\p\in\Sigma\cap\Free}U(\p)>V(t_0)$, then no trajectory satisfying \eqref{eq:vdot} can cross it after $t_0$. Workless steering cannot remove this energy obstruction. We therefore introduce an active bypass that may increase $V$ temporarily, but guarantees a strict net decrease upon completion.
+% Fig. 1 (optional): energy sublevel and necessary detour across a separating section.
+
+\subsection{A Bypass Band of Continuously Varying Width}
+A fixed offset from a selected obstacle can lead the robot into a neighboring obstacle. To adjust the available width using local measurements, define
+\begin{equation}\label{eq:width}
+\begin{aligned}
+ s_j(\p)&=\min\big\{\norm{\p-\pg},\min_{i\ne j}d_i(\p)\big\},\\
+ q_j(\p)&=s_j(\p)-2d_j(\p),\\
+ \mathcal C_j&=\{\p\in\Free:0<d_j<\rho,\ q_j>0\}.
+\end{aligned}
+\end{equation}
+For $M=1$, $s_j=\norm{\p-\pg}$. The admissible width is $\min\{\rho,s_j/2\}$. The obstacle distances keep the bypass clear of neighboring obstacles. The target distance ensures that a goal-facing exit remains reachable even when the target is close to the selected obstacle.
+
+Suppress the selected index and write $w=v_n$. The two radial dampers oppose motion toward $d=0$ and $d=\rho$. When $w=0$, both vanish, yet $q$ can decrease as the robot advances along a narrowing passage. We therefore introduce two additional unilateral dampers oriented along $\nv\pm\tv$. Define
+\begin{equation}\label{eq:bilateralgains}
+\begin{aligned}
+ D_\rho(x)&=K\pos{1/x-1/\rho},\qquad H=D_\rho(q),\\
+ P_\pm&=[w\pm v_t]_+.
+\end{aligned}
+\end{equation}
+The Rayleigh dissipation function at fixed position is
+\begin{equation}\label{eq:rayleigh}
+\begin{aligned}
+ 2\mathcal D_A={}&k_d\norm{\vct}^2+D_\rho(d)[-w]_+^2\\
+ &+D_\rho(\rho-d)[w]_+^2+H(P_+^2+P_-^2).
+\end{aligned}
+\end{equation}
+During a bypass we suspend target attraction and apply
+\begin{equation}\label{eq:active}
+\begin{aligned}
+ \uvec_A={}&-\partial_{\vct}\mathcal D_A+\sigma k_dv_a\tv\\
+ ={}&-k_d\vct+\sigma k_dv_a\tv\\
+ &+\big(D_\rho(d)[-w]_+-D_\rho(\rho-d)[w]_+\big)\nv\\
+ &-H\big(P_+(\nv+\tv)+P_-(\nv-\tv)\big).
+\end{aligned}
+\end{equation}
+The direction $\sigma\in\{-1,1\}$ and speed parameter $v_a>0$ remain fixed throughout the maneuver. For $w=0$ and $v_t\ne0$, the added force is $-H(|v_t|\nv+v_t\tv)$. It slows tangential motion while steering the robot closer to the selected obstacle. At $v_t=0$ its tangential components cancel, allowing the drive to initiate motion.
+
+For $s\geq3\rho$ and $d<\rho$, both the true and truncated readings give $q>\rho$ and $H=0$. Thus replacing $s$ by $\min(s,3\rho)$ preserves the force, band membership, and the entry test below. The only obstacle data used by the active feedback are the selected normal and scalar clearances. Appendix~\ref{app:angle} derives the admissible angles for the closing-speed estimate. The width varies with position without a reset or a change of the selected obstacle.
+
+\subsection{Local Energy Margin and Switching}
+A geometric exit test alone does not account for the kinetic energy of a second-order robot. To determine an achievable potential-energy reduction, observe that at any measured projection $\cv_j$,
+\begin{equation}\label{eq:disk}
+ \Bball_a(\cv_j-a\nv_j)\subseteq\Obs_j.
+\end{equation}
+Thus, the unknown target-to-obstacle distance $r_j=\dist(\pg,\Obs_j)$ is upper bounded by the target distance to this contained disk:
+\begin{equation}\label{eq:rhat}
+ r_j\leq\widehat r_j=\norm{\pg-\cv_j+a\nv_j}-a.
+\end{equation}
+We define the locally computable energy margin
+\begin{equation}\label{eq:B}
+ B_j(\p)=\frac{k_p}{2}\left(\norm{\p-\pg}^2-\widehat r_j^2\right).
+\end{equation}
+It satisfies $B_j\leq U(\p)-\min_{\boldsymbol{x}\in\partial\Obs_j}U(\boldsymbol{x})$. Let $h_j=\nv_j^\top(\pg-\cv_j)$. Expanding \eqref{eq:rhat} gives, for $h_j\leq0$,
+\begin{equation}\label{eq:positive}
+\begin{aligned}
+ B_j&=\tfrac{k_p}{2}\big(d_j^2-2(d_j+a)h_j+2a\widehat r_j\big)\\
+ &\geq k_pa r_j+\tfrac{k_p}{2}d_j^2>0 .
+\end{aligned}
+\end{equation}
+Appendix~\ref{app:margin} establishes the sharpness of \eqref{eq:rhat} for the given local measurement.
+
+In $N$, enter $A$ upon first satisfying
+\begin{equation}\label{eq:enter}
+\begin{aligned}
+ d_j&\leq\rho/2,\qquad 3d_j\leq s_j,\qquad h_j\leq0,\\
+ \norm{\vct}&\leq v_*,\qquad m\norm{\vct}^2\leq B_j.
+\end{aligned}
+\end{equation}
+The test $h_j\leq0$ identifies a possible obstruction. The clearance test implies $q_j\geq d_j>0$ and selects a unique obstacle, since two distinct candidates would require $3d_i\leq d_j$ and $3d_j\leq d_i$. Store $j$, $U_{\mathrm{in}}=U(\p)$, $B=B_j(\p)$, and
+\begin{equation}\label{eq:speed}
+ v_a=\min\{v_*,\sqrt{B/m}\},\qquad
+ \sigma=\begin{cases}1,&v_{t,j}\geq0,\\-1,&v_{t,j}<0.\end{cases}
+\end{equation}
+Thus $\norm{\vct_{\mathrm{in}}}\leq v_a$ and $mv_a^2/2\leq B/2$. Exit to $N$ upon first satisfying
+\begin{equation}\label{eq:exit}
+ h_j\geq d_j,\qquad V\leq U_{\mathrm{in}}-B/4 .
+\end{equation}
+The first condition is equivalent to $\nv_j^\top(\pg-\p)\geq0$. The second certifies a net energy decrease over the bypass. The local margin accounts for kinetic energy in both switching tests, extending the use of geometric progress tests in hybrid navigation \cite{sawant2023hybrid}.
+
+Initialize in $N$ and switch immediately if \eqref{eq:enter} holds. Each guard is relatively closed in its mode domain. A switch takes priority over continued flow and preserves $(\p,\vct)$. Only the nominal field undergoes Filippov regularization. The two modes are never convexified together.
+
+\section{Safety and Goal Convergence}
+\label{sec:proofs}
+Define $r_{\min}=\min_j r_j$ and
+\begin{equation}\label{eq:gap}
+ b=\min\big\{r_{\min},\min_{i\ne j}\dist(\Obs_i,\Obs_j)\big\}>0,
+\end{equation}
+where $b=r_{\min}$ for a single obstacle. Compactness and Assumption~\ref{ass:environment} ensure positivity. These constants enter only the analysis.
+
+\begin{theorem}\label{thm:main}
+Under Assumption~\ref{ass:environment} and the stated sensing, gain, and switching conditions, every maximal solution initialized in $N$ from $\Free\times\R^2$ is forward complete, stays in $\Free$, and converges to $(\pg,0)$. The target is locally asymptotically stable in $N$. Each active bypass stays in $\mathcal C_j$ and exits normally in finite time within one traversal of the selected boundary. The number of bypasses satisfies
+\begin{equation}\label{eq:count}
+ N_A\leq\left\lfloor\frac{4V(0)}{k_pa r_{\min}}\right\rfloor .
+\end{equation}
+\end{theorem}
+
+We first establish safety on each flow interval. For a boundary parameterized by arc length $\xi$ increasing along $\tv$, write $\p=\cv(\xi)+d\nv(\xi)$. The derivatives with respect to $\xi$ and $d$ are $(1+\kappa d)\tv$ and $\nv$. Convexity and compact $C^2$ boundaries give $0\leq\kappa\leq\kappa_{\max}<\infty$. Thus the exterior coordinates are locally $C^1$, and
+\begin{equation}\label{eq:frame}
+ \dot\xi=\frac{v_t}{1+\kappa d},\quad
+ \dot\nv=\beta v_t\tv,\quad \beta=\frac{\kappa}{1+\kappa d}.
+\end{equation}
+In particular, $\ddot d=\nv^\top\dot{\vct}+\beta v_t^2$ almost everywhere. For any length $\ell>0$ use the primitive
+\begin{equation}\label{eq:primitive}
+ \mathcal P_\ell(x)=
+ \begin{cases}
+ K\big(\ln(\ell/x)+x/\ell-1\big),&0<x<\ell,\\
+ 0,&x\geq\ell .
+ \end{cases}
+\end{equation}
+Its derivative is $-K[1/x-1/\ell]_+$ and it diverges as $x\downarrow0$.
+
+\begin{lemma}\label{lem:nominal}
+Nominal solutions exist locally and can continue until entry or indefinitely. They remain safe for every finite initial velocity.
+\end{lemma}
+\begin{IEEEproof}
+The nominal field is measurable and locally bounded on the open safe state domain. A cutoff supported inside this domain and equal to one near the initial state allows the local application of \cite[Prop.~3]{cortes2008discontinuous}. Equation~\eqref{eq:vdot} holds almost everywhere for all Filippov selections because the steering term does zero work. Hence position and velocity remain bounded on the nominal interval.
+
+At a finite endpoint, position has a limit. If contact occurs, separation allows only one clearance $d_j$ to vanish. The gain condition bounds all other forces. The outward component of the $j$th force is $D_je_j(1+|v_{t,j}|/\bar v)$. Using \eqref{eq:frame} gives
+\begin{equation*}
+ \frac{\mathrm d}{\mathrm dt}\mathcal P_{d_0}(d_j)
+ \leq D_je_j\leq m\ddot d_j+C
+\end{equation*}
+for a finite constant $C$ near the endpoint. Integration bounds the primitive by its initial value on that interval, the change in $m\dot d_j$, and $C$ times the interval length. Bounded speed contradicts divergence at contact. In the interior, bounded acceleration near the endpoint gives a velocity limit, so the solution can continue or switch.
+\end{IEEEproof}
+
+\begin{lemma}\label{lem:band}
+During an active interval, $\norm{\vct}\leq v_a$ and $\p\in\mathcal C_j$ up to and including exit. An active flow can continue until exit or indefinitely.
+\end{lemma}
+\begin{IEEEproof}
+Let $\nu=\sigma v_t$, $R=H(P_++P_-)$ and $Z=\sigma H(P_+-P_-)$. Then $|Z|\leq R$. The added dampers deliver power $-H(P_+^2+P_-^2)$, so
+\begin{equation}\label{eq:kinetic}
+ \dot T\leq-k_d\norm{\vct}^2+k_dv_a\nu .
+\end{equation}
+The right-hand side is negative above speed $v_a$. The entry bound therefore persists. Projecting \eqref{eq:active} using \eqref{eq:frame} gives
+\begin{equation}\label{eq:nu}
+\begin{aligned}
+ m\dot w={}&m\beta\nu^2-k_dw+D_\rho(d)[-w]_+\\
+            &-D_\rho(\rho-d)[w]_+-R,\\
+ m\dot\nu={}&k_d(v_a-\nu)-m\beta w\nu-Z .
+\end{aligned}
+\end{equation}
+We use the untruncated $s$ in the proof. The triangle inequality gives $d+d_i\geq\dist(\Obs_j,\Obs_i)$ for $i\ne j$ and $d+\norm{\p-\pg}\geq r_j$. Consequently
+\begin{equation}\label{eq:separation}
+ s+d\geq b,\qquad q\geq b-3d.
+\end{equation}
+
+At a finite endpoint, bounded speed gives a position limit and hence limits for $d$ and $q$. In the following estimates $C$ denotes a finite constant that may change between bounds. If $d\to0$, then $q$ stays away from zero by \eqref{eq:separation}. Both $R$ and the outer radial force remain bounded. Thus $\dot{\mathcal P}_\rho(d)\leq m\dot w+C$. If $d\to\rho$, the inner force stays bounded and $-R\leq0$, giving $\dot{\mathcal P}_\rho(\rho-d)\leq C-m\dot w$. Each bound excludes the corresponding limit by integration.
+
+It remains to exclude $q\to0$. The minimum of the distance functions defining $s$ is 1-Lipschitz. Along a trajectory $s$ is absolutely continuous and $|\dot s|\leq\norm{\vct}$ almost everywhere. Hence $\dot s=\alpha w+\zeta v_t$ with $\alpha^2+\zeta^2\leq1$, by taking $(\alpha,\zeta)=\dot s(w,v_t)/\norm{\vct}^2$ at nonzero speed and zero otherwise. Since $2-\alpha\geq|\zeta|$,
+\begin{equation}\label{eq:closing}
+\begin{aligned}
+ [-\dot q]_+&=[(2-\alpha)w-\zeta v_t]_+\\
+ &\leq 3[w+|v_t|]_+\leq3(P_++P_-).
+\end{aligned}
+\end{equation}
+This estimate allows ties and changes of the nearest competing object. By \eqref{eq:separation}, $d$ stays away from zero as $q\to0$. Dropping the nonpositive outer radial term in \eqref{eq:nu} yields $R\leq C-m\dot w$, even if $d\to\rho$ simultaneously. Therefore
+\begin{equation*}
+ \dot{\mathcal P}_\rho(q)\leq3R\leq3C-3m\dot w .
+\end{equation*}
+Integration again precludes divergence. Within the band, $d_i>2d$ for every $i\ne j$. The active field is locally Lipschitz there, and the finite endpoint lies in the interior with bounded acceleration nearby. This gives continuation or a mandatory exit.
+\end{IEEEproof}
+
+\begin{lemma}\label{lem:progress}
+The active flow reaches the exit guard in finite time, within one traversal of the selected boundary.
+\end{lemma}
+\begin{IEEEproof}
+Set the entry time to zero. At $\nu=0$ we have $P_+=P_-$, hence $m\dot\nu=k_dv_a>0$. The active field is continuous. Starting from $\nu(0)\geq0$, the robot moves forward for every positive time in this interval, since a first return to zero would require a nonpositive left derivative. This sign alone does not bound the traversal time.
+
+Consider any active prefix of duration $\tau$ before one full traversal. Let $L$ be the perimeter and unwrap $\xi$ along the boundary. Integrating \eqref{eq:frame} and \eqref{eq:kinetic} gives
+\begin{equation}\label{eq:progress}
+\begin{aligned}
+ \int_0^\tau\nu\,\mathrm dt&\leq(1+\kappa_{\max}\rho)L=:J_L,\\
+ \int_0^\tau\norm{\vct}^2\,\mathrm dt&\leq T(0)/k_d+v_aJ_L=:E,\\
+ \int_0^\tau\norm{\vct}\,\mathrm dt&\leq\sqrt{E\tau}.
+\end{aligned}
+\end{equation}
+To control the cumulative tangential drag, multiply the normal equation by $d$. Use $dD_\rho(d)\leq K$, $d\beta\leq1$, and $-d\dot w=-\frac{\mathrm d}{\mathrm dt}(dw)+w^2$. Omitting the nonpositive outer radial contribution gives
+\begin{equation}\label{eq:weighted}
+\begin{aligned}
+ \int_0^\tau d(t)R(t)\,\mathrm dt
+ &\leq -m[dw]_0^\tau+m\int_0^\tau(d\beta\nu^2+w^2)\,\mathrm dt\\
+ &\quad +(k_d\rho+K)\int_0^\tau\norm{\vct}\,\mathrm dt\\
+ &\leq 2m\rho v_a+mE+(k_d\rho+K)\sqrt{E\tau}.
+\end{aligned}
+\end{equation}
+Set $\delta=b/6$. Where $d\geq\delta$, $R\leq dR/\delta$. Where $d<\delta$, \eqref{eq:separation} implies $q\geq b/2$, so $R\leq4\sqrt2K\norm{\vct}/b$. Combining the estimates yields
+\begin{equation}\label{eq:impulse}
+\begin{aligned}
+ \int_0^\tau |Z|\,\mathrm dt&\leq\int_0^\tau R\,\mathrm dt\leq C_0+C_1\sqrt\tau,\\
+ C_0&=(2m\rho v_a+mE)/\delta,\\
+ C_1&=\sqrt E\big((k_d\rho+K)/\delta+4\sqrt2K/b\big).
+\end{aligned}
+\end{equation}
+The constants are independent of $\tau$. Integrate the tangential equation in \eqref{eq:nu} and use $2|w\nu|\leq\norm{\vct}^2$ to obtain
+\begin{equation*}
+\begin{aligned}
+ k_dv_a\tau&\leq A_0+C_1\sqrt\tau,\\
+ A_0&=2mv_a+k_dJ_L+m\kappa_{\max}E/2+C_0.
+\end{aligned}
+\end{equation*}
+Thus every such prefix satisfies
+\begin{equation}\label{eq:time}
+ \tau\leq\left(\frac{C_1+\sqrt{C_1^2+4k_dv_a A_0}}{2k_dv_a}\right)^2.
+\end{equation}
+By Lemma~\ref{lem:band}, the projection must therefore complete a traversal in finite time if no exit occurs earlier.
+
+The projected point $\cv^*=\proj_{\Obs_j}(\pg)$ has $h_j=r_j>0$, so it differs from the entry projection. Upon reaching $\cv^*$ along the chosen direction, $\pg=\cv^*+r_j\nv^*$ and
+\begin{equation*}
+ 2d<s\leq\norm{\p-\pg}=|r_j-d|.
+\end{equation*}
+This excludes $d\geq r_j$ and gives $r_j>3d$. Thus $h_j>d$ and, by the entry estimate \eqref{eq:rhat},
+\begin{equation}\label{eq:reachable}
+ V< B/2+k_pr_j^2/2\leq U_{\mathrm{in}}-B/2 .
+\end{equation}
+Both exit tests hold strictly there. The mandatory exit occurs no later than this first passage, and \eqref{eq:time} bounds its duration.
+\end{IEEEproof}
+
+\begin{IEEEproof}[Proof of Theorem~\ref{thm:main}]
+Lemmas~\ref{lem:nominal}--\ref{lem:progress} establish safety and completion of each bypass. At exit $h_j\geq d_j>0$ excludes immediate reentry for $j$. Every $i\ne j$ has $d_i>2d_j$ and $s_i\leq d_j$, precluding entry for $i$. For the entry and exit times of bypass $k$,
+\begin{equation}\label{eq:descent}
+ V(t_{k,\mathrm{in}})-V(t_{k,\mathrm{out}})
+ \geq B_k/4\geq k_pa r_{\min}/4 .
+\end{equation}
+The nominal intervals dissipate energy and switches preserve it. Summation proves \eqref{eq:count}. The switches alternate and are finite in number. Continuation in each mode therefore proves forward completeness.
+
+On the final nominal interval, Appendix~\ref{app:limits} gives $\vct\to0$ and shows that any accumulation point other than $\pg$ lies on some $\partial\Obs_j$ with $\p^*-\pg=\mu\nv_j(\p^*)$, $\mu>0$. Along the corresponding sequence, $h_j\to-\mu$, $d_j\to0$, and $s_j\geq b-d_j$. By \eqref{eq:positive}, the admissible entry speed stays bounded away from zero. All tests in \eqref{eq:enter} must then hold, contradicting persistence of $N$. Bounded position now gives $\p\to\pg$. Finally $h_j\geq r_{\min}-2\norm{\p-\pg}$, so a sufficiently small sublevel set of $V$ near the target stays in $N$ and is invariant by \eqref{eq:vdot}. This proves local stability.
+\end{IEEEproof}
+
+\appendices
+\section{Tightness of the Local Margin}\label{app:margin}
+The projection satisfies $\cv_j=\proj_{\mathcal Q_j}(\p)+a\nv_j$, proving \eqref{eq:disk}. Among obstacles compatible with this projection, normal, and inflation radius, the inflated singleton $\mathcal Q_j=\{\cv_j-a\nv_j\}$ attains equality in \eqref{eq:rhat}. If a nonempty physical interior is required, take physical disks of radius $\eta>0$ centered at $\cv_j-(a+\eta)\nv_j$. They share the measured projection and normal after inflation and approach the contained disk as $\eta\downarrow0$. This establishes sharpness for estimating the minimum boundary potential from that measurement.
+
+\section{Nominal Accumulation Points}\label{app:limits}
+On an infinite nominal interval, \eqref{eq:vdot} implies integrability of $T$ and $\sum_jD_je_j^2$. Also $\dot T\leq k_p\norm{\p-\pg}\norm{\vct}\leq C_T$ for some finite $C_T>0$. If $T(t_k)\geq\epsilon>0$ at arbitrarily large times, $T\geq\epsilon/2$ on each preceding interval of length $\epsilon/(2C_T)$. A disjoint subsequence contradicts integrability. Thus $\vct\to0$.
+
+Given $\p(t_k)\to\p^*$ with $t_k\to\infty$, position converges uniformly to $\p^*$ on $I_k=[t_k,t_k+1]$. At an interior limit all obstacle forces vanish uniformly. Integrating \eqref{eq:normal} on $I_k$ gives $\p^*=\pg$. At a boundary limit, let $j$ denote the unique contacting obstacle and $\nv^*$ its limiting outer normal. Put $L_j=(1+|v_{t,j}|/\bar v)D_je_j$. The $j$th tangential force has magnitude at most $D_je_j^2/v_*$. For every Filippov selection the total obstacle force $\Fv$ satisfies
+\begin{equation*}
+ \norm{\Fv-L_j\nv_j}\leq D_je_j^2/v_*+2\sum_{i\ne j}D_ie_i.
+\end{equation*}
+The first term has vanishing tail integral. The remaining terms vanish uniformly by the individual gain bound, since $d_i$ stays positive and bounded away from zero for $i\ne j$. Integration yields
+\begin{equation*}
+ \int_{I_k} L_j\nv_j\,\mathrm dt\longrightarrow k_p(\p^*-\pg).
+\end{equation*}
+For large $k$, $\nv^{*\top}\nv_j\geq1/2$ throughout $I_k$. Projection onto $\nv^*$ bounds $\int_{I_k}L_j\,\mathrm dt$ since $L_j\geq0$. Uniform convergence of the normals permits replacing $\nv_j$ by $\nv^*$ in the integral with vanishing error. Hence $\p^*-\pg=\mu\nv^*$ with $\mu\geq0$, and strict target clearance implies $\mu>0$.
+
+\section{Choice of the Oblique Damping Directions}\label{app:angle}
+Consider $q=s-\lambda d$, $\lambda>1$, with directions $\nv\pm\gamma\tv$ and $P_\pm=[w\pm\gamma v_t]_+$ for $\gamma>0$. We characterize the angles for which a uniform finite $C$ satisfies
+\begin{equation}\label{eq:angle}
+ [(\lambda-\alpha)w-\zeta v_t]_+\leq C(P_++P_-)
+\end{equation}
+for all velocities and $\alpha^2+\zeta^2\leq1$. The identity
+\begin{equation*}
+ (\lambda-\alpha)^2-(\lambda^2-1)(1-\alpha^2)
+ =(\lambda\alpha-1)^2
+\end{equation*}
+gives $\max |\zeta|/(\lambda-\alpha)=1/\sqrt{\lambda^2-1}$, attained at $\alpha=1/\lambda$ and $|\zeta|=\sqrt{1-\alpha^2}$. If $\gamma$ reaches or exceeds this maximum, the left side of \eqref{eq:angle} is at most $(\lambda+1)[w+\gamma|v_t|]_+$. Otherwise choose the maximizing pair, $v_t\ne0$ opposite in sign to $\zeta$, and $w=-\gamma|v_t|$. Both dampers vanish while the left side is positive. Hence the exact threshold for \eqref{eq:angle} is
+\begin{equation*}
+ \gamma\geq1/\sqrt{\lambda^2-1}.
+\end{equation*}
+For $\lambda=2$ the minimum angle from the outward normal is $30^\circ$. Equation~\eqref{eq:active} uses $45^\circ$. The threshold concerns the pointwise estimate alone.
+
+For this generalization the clearance test becomes $(\lambda+1)d\leq s$ and sensing covers $(\lambda+1)\rho$. The proof uses $q\geq b-(\lambda+1)d$, $\delta=b/[2(\lambda+1)]$, and $r_j>(\lambda+1)d$ at the target projection. The tangential drag becomes $Z=\sigma\gamma H(P_+-P_-)$, so $|Z|\leq\gamma R$. On $d<\delta$ one has $R\leq4K\sqrt{1+\gamma^2}\norm{\vct}/b$. These substitutions preserve the finite-time argument with adjusted constants.
+
+\bibliographystyle{IEEEtran}
+\bibliography{references}
+\end{document}
