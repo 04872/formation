@@ -40,8 +40,7 @@
 %%*************************************************************************
 
 
-%% Condensed method-only manuscript draft based on the original IEEEtran template.
-%% Modified method draft: continuous-width bypass and local energy margins.
+%% Modified IEEEtran manuscript on variable-width bypasses and local energy margins.
 \documentclass[journal]{IEEEtran}
 
 \usepackage{amsmath,amssymb,amsfonts}
@@ -81,8 +80,50 @@
 \author{}
 \maketitle
 
-% Method-only draft. Abstract, introduction, related work, experiments, and conclusion
-% are intentionally omitted. No figure files are required.
+\begin{abstract}
+A robot following an obstacle at constant clearance can approach a second obstacle even when its velocity is purely tangential. Braking to avoid the second obstacle can, in turn, arrest progress along the first. We address this problem for a planar disk robot with double-integrator dynamics among finitely many static, compact, convex obstacles. The inflated obstacles are pairwise disjoint and have twice continuously differentiable boundaries. A hybrid force controller alternates between dissipative goal seeking and active boundary following. During each bypass, local clearances and the distance to the goal determine the width of an admissible band. Two oblique dampers supplement bilateral radial damping to keep the robot inside the band. We derive a sublinear bound on the accumulated tangential resistance and prove that each bypass ends in finite time within one boundary traversal. A local energy margin sets the tangential drive and guarantees a net decrease in mechanical energy over each bypass. The controller requires no prior lower bound on obstacle separation or goal clearance. With exact continuous sensing and unsaturated inputs, every maximal solution initialized in the nominal mode from a safe position and any finite velocity is forward complete, remains safe, and converges to the goal at rest.
+\end{abstract}
+
+\begin{IEEEkeywords}
+Boundary following, dissipative feedback, hybrid control, obstacle avoidance, reactive navigation.
+\end{IEEEkeywords}
+
+\section{Introduction}
+\label{sec:introduction}
+\IEEEPARstart{R}{eaching} a goal can require a temporary increase in the very energy that a feedback controller seeks to dissipate. Consider a robot initially at rest facing the middle of a long, thin obstacle, with the goal directly across it. If the obstacle extends far enough in both directions, every collision-free detour takes the robot farther from the goal than it was initially. With a quadratic goal potential, the potential energy alone must then exceed the initial sum of potential and kinetic energy. A controller that augments the goal force solely with dissipative braking~\cite{smaili2025daf} and workless steering~\cite{chang2003collision,becker2024circular} cannot complete this maneuver.
+
+Boundary following offers a way to sustain motion around an obstruction using local measurements~\cite{lumelsky1987path,vasilopoulos2018sensor,sawant2023hybrid}. Its implementation under force control raises two questions. How can the robot continue along a boundary when the available space narrows? When can it resume goal seeking with a guarantee of net progress?
+
+Consider a straight section of the selected boundary with another obstacle ahead. A known lower bound on obstacle separation would allow the designer to choose a fixed band narrow enough to exclude the second obstacle. With only local measurements, the robot may discover the narrow passage after it has begun the bypass. At zero normal velocity, damping along the selected boundary's normal exerts no force, even as the clearance ahead decreases. Braking the tangential motion can help the robot stay inside a narrowing band, but it also affects the time needed to complete the maneuver. If the damping gain grows without bound near the edge of the band, the tangential speed could remain positive yet decay so rapidly that the robot never reaches the exit.
+
+The exit decision poses a separate difficulty. A shorter distance to the goal can certify progress for a kinematic robot~\cite{sawant2024nonconvex}. For a robot with inertia, the kinetic energy at exit can offset the entire decrease in goal potential. Requiring a prescribed energy decrease also raises a feasibility question. At entry, the robot sees only part of the obstacle and does not know how close its boundary comes to the goal.
+
+We address these questions with a hybrid force controller that alternates between goal seeking and active boundary following. During a bypass, the controller replaces goal attraction with a tangential drive and adjusts the allowable distance from the selected obstacle as local clearances change. It uses the geometry measured at entry to set an energy threshold for resuming goal seeking, allowing mechanical energy to rise temporarily during the detour.
+
+The main contributions of this paper are twofold.
+\begin{enumerate}
+\item We combine radial and oblique damping to keep the robot inside a variable-width band and prove finite-time exit within one boundary traversal.
+\item We use a locally computed energy margin to certify a net energy decrease per bypass, bound the number of bypasses, and prove convergence to the goal.
+\end{enumerate}
+
+\section{Related Work}
+\label{sec:related}
+\subsection{Boundary Following and Hybrid Navigation}
+The Bug algorithms of Lumelsky and Stepanov~\cite{lumelsky1987path} use encounters with obstacle boundaries to guide motion in unknown environments. Vasilopoulos \emph{et al.}~\cite{vasilopoulos2018sensor} constructed a sensor-based wall-following law that maintains a prescribed clearance interval and returns to a reference path in finite time. Their analysis establishes a nonzero rate of progress along the wall. In the present setting, the robot's tangential velocity evolves under the combined action of a driving force and singular damping. We establish finite-time progress by comparing their accumulated impulses.
+
+Hybrid feedback can achieve global stabilization in the presence of ellipsoidal obstacles~\cite{berkane2022hybrid} and, in the plane, convex obstacles of general shape~\cite{sawant2023hybrid}. In the latter construction, the choice of obstacle neighborhoods depends on available separation and goal clearance. For nonconvex environments, Sawant \emph{et al.}~\cite{sawant2024nonconvex} use a stored hit point to require a specified improvement in goal distance before resuming goal seeking. Our exit test compares the total energy at exit with the potential energy at entry. The required improvement in squared goal distance therefore increases with the robot's kinetic energy at exit.
+
+\subsection{Velocity-Dependent Avoidance Feedback}
+Safety velocity cones restrict a kinematic command by projecting it onto admissible directions~\cite{berkane2021cones}. Our oblique damping law has a related geometric interpretation. For the two orthogonal damping directions in~\eqref{eq:active}, the oblique force is proportional to the difference between the projection of the actual velocity onto a conservative cone and the velocity itself. Since this force changes the velocity over time, the safety proof must also account for motion outside the cone.
+
+Gyroscopic and circular-field methods redirect motion through velocity-dependent forces~\cite{chang2003collision,ataka2022magnetic,becker2024circular}. Dissipative avoidance feedback (DAF)~\cite{smaili2025daf} uses singular normal damping to establish safety for second-order dynamics. Its convergence analysis admits undesired boundary limit points and gives a curvature condition for their instability. Our nominal mode applies normal braking only on approach and combines it with workless steering. The active mode supplies tangential power, allowing the robot to cross the energy levels described in Section~\ref{sec:introduction}. The convergence proof allows flat portions of the inflated boundaries.
+
+\subsection{Navigation Under Second-Order Dynamics}
+Skouloudis and Megretski~\cite{skouloudis2022certification} analyzed obstacle tracking with limited perception for a constant-speed vehicle with bounded steering authority. They establish finite-time arrival in a target neighborhood under geometric and sensing conditions. We consider a force-controlled robot that must come to rest at the goal and assume unsaturated inputs.
+
+Reference governors extend feedback motion planners to higher-order systems by assessing safety through energy relative to a moving reference~\cite{arslan2017smooth} or a predicted range of robot motion~\cite{isleyen2022motion}. Safe backstepping incorporates velocity tracking error into a barrier function~\cite{taylor2022safe}. Hybrid stabilization methods also admit integrator backstepping extensions~\cite{wang2024hybrid}. In our controller, the energy margin compares two states of the same bypass. Its role is to certify that the robot can reach an exit with sufficient energy decrease, even though the obstacle geometry beyond sensor range is unknown.
+
+Sawant and Tayebi~\cite{sawant2025adapting,sawant2026kinematic} established safety and almost global asymptotic stability for second-order extensions of two classes of kinematic planners. The velocity-field construction in~\cite{sawant2026kinematic} assumes a continuously differentiable desired velocity field with a strictly positive lower bound on its outward normal component near obstacles. A purely tangential command has zero normal component, and the direction stored at entry can prescribe opposite motions at the same position. We therefore analyze the force dynamics within each mode and use the energy decrease across completed bypasses to establish convergence of the hybrid system.
 
 \section{Problem Formulation}
 \label{sec:problem}
